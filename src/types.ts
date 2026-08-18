@@ -1,8 +1,22 @@
-export type Phase = "pick" | "place" | "prepare" | "battle" | "dead" | "win";
+export type Phase = "map" | "talents" | "quests" | "settings" | "pick" | "place" | "prepare" | "battle" | "dead" | "clear";
 
-export type EquipKind = "pistol" | "smg" | "shotgun" | "rifle" | "laser" | "heal";
+export type ZombieKind =
+  | "walker"
+  | "runner"
+  | "tank"
+  | "bomber"
+  | "spitter"
+  | "boss"
+  | "splitter"
+  | "healer"
+  | "charger"
+  | "shielder";
 
-export type BuffStat = "dmg" | "rate" | "range";
+export type EquipKind = "pistol" | "smg" | "shotgun" | "rifle" | "laser" | "heal" | "frost" | "bomb";
+
+export type BuffStat = "dmg" | "rate" | "range" | "crit" | "pierce" | "knock" | "shield" | "focusBoss";
+
+export type StageAffix = "none" | "healHalf" | "swarm" | "night" | "armor" | "drain" | "fog" | "regen" | "frail";
 
 export type Offer =
   | { type: "equip"; kind: EquipKind }
@@ -24,6 +38,10 @@ export interface EquipDef {
   spread: number;
   bullet: string;
   heal?: number;
+  slow?: number;
+  pierce?: number;
+  splash?: number;
+  role: string;
 }
 
 export interface Item {
@@ -33,10 +51,12 @@ export interface Item {
   x: number;
   y: number;
   rot: boolean;
+  face: 0 | 1 | 2;
 }
 
 export interface Zombie {
   id: number;
+  kind: ZombieKind;
   x: number;
   y: number;
   hp: number;
@@ -44,6 +64,13 @@ export interface Zombie {
   speed: number;
   radius: number;
   dmg: number;
+  spitCd: number;
+  slowT: number;
+  freezeT: number;
+  burnT: number;
+  burnDps: number;
+  dashT: number;
+  plate: number;
 }
 
 export interface Bullet {
@@ -55,6 +82,13 @@ export interface Bullet {
   life: number;
   color: string;
   kind: EquipKind;
+  hostile?: boolean;
+  pierce?: number;
+  splash?: number;
+  slow?: number;
+  burn?: number;
+  freeze?: number;
+  knock?: number;
 }
 
 export interface Particle {
@@ -68,15 +102,25 @@ export interface Particle {
   color: string;
 }
 
+export interface FloatText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+}
+
 export interface Drag {
   itemId: number;
-  ox: number;
-  oy: number;
+  grabX: number;
+  grabY: number;
   rot: boolean;
 }
 
 export interface GameState {
   phase: Phase;
+  stage: number;
+  unlockedStage: number;
   wave: number;
   maxWave: number;
   unlocked: number;
@@ -87,11 +131,13 @@ export interface GameState {
   selectedOffer: Offer | null;
   previewRot: boolean;
   hoverCell: { x: number; y: number } | null;
+  pointer: { x: number; y: number };
   selectedId: number | null;
   drag: Drag | null;
   playerHp: number;
   playerMaxHp: number;
-  buffs: { dmg: number; rate: number; range: number };
+  buffs: { dmg: number; rate: number; range: number; crit: number; pierce: number; knock: number; shield: number; focusBoss: number };
+  shieldHp: number;
   zombies: Zombie[];
   bullets: Bullet[];
   particles: Particle[];
@@ -104,4 +150,17 @@ export interface GameState {
   message: string;
   messageT: number;
   shake: number;
+  kills: number;
+  runGold: number;
+  settled: boolean;
+  revived: boolean;
+  watchingAd: boolean;
+  rerolled: boolean;
+  doubled: boolean;
+  floats: FloatText[];
+  xp: number;
+  xpNeed: number;
+  xpPicks: number;
+  resumeAfterPick: boolean;
+  bossIntro: number;
 }

@@ -1,17 +1,44 @@
 import {
   DEFS,
-  MAX_WAVE,
+  DEV_UNLOCK_ALL_STAGES,
+  MAX_STAGE,
   gridSizeForCells,
   itemName,
+  affixName,
+  offerTitle,
   levelMul,
+  pickZombieKind,
   rollOffers,
   sizeOf,
+  stageOf,
+  threatOf,
+  vsMul,
   waveZombieCount,
   zombieDmg,
   zombieHp,
   zombieSpeed,
 } from "./data";
-import type { EquipKind, GameState, Item, Offer, Zombie } from "./types";
+import { watchRewarded } from "./ads";
+import { clearGold, killGold, scrapGold } from "./economy";
+import {
+  addGold,
+  bumpQuest,
+  ensureDaily,
+  extraMergeChance,
+  loadMeta,
+  markBest,
+  saveMeta,
+  startBagCells,
+  startDmgMul,
+  startHeal,
+  startMaxHp,
+  startRateMul,
+  unlockStage,
+  type Meta,
+} from "./meta";
+import type { Bullet, EquipKind, GameState, Item, Offer, Zombie } from "./types";
+
+export const meta: Meta = loadMeta();
 
 let nextId = 1;
 const nid = () => nextId++;
@@ -80,10 +107,12 @@ function say(s: GameState, text: string, t = 2) {
 
 export function createState(): GameState {
   const s: GameState = {
-    phase: "pick",
+    phase: "map",
+    stage: 1,
+    unlockedStage: Math.max(1, meta.unlockedStage),
     wave: 1,
-    maxWave: MAX_WAVE,
-    unlocked: 9,
+    maxWave: stageOf(1).waves,
+    unlocked: startBagCells(meta),
     gridW: 3,
     gridH: 3,
     items: [],
@@ -91,11 +120,13 @@ export function createState(): GameState {
     selectedOffer: null,
     previewRot: false,
     hoverCell: null,
+    pointer: { x: 0, y: 0 },
     selectedId: null,
     drag: null,
-    playerHp: 100,
-    playerMaxHp: 100,
-    buffs: { dmg: 1, rate: 1, range: 1 },
+    playerHp: startMaxHp(meta),
+    playerMaxHp: startMaxHp(meta),
+    buffs: { dmg: startDmgMul(meta), rate: startRateMul(meta), range: 1, crit: 0, pierce: 0, knock: 0, shield: 0, focusBoss: 0 },
+    shieldHp: 0,
     zombies: [],
     bullets: [],
     particles: [],
@@ -105,16 +136,103 @@ export function createState(): GameState {
     toSpawn: 0,
     waveClearTimer: 0,
     picksLeft: 3,
-    message: "开局选 3 次装备，摆好再开战",
-    messageT: 3,
+    message: "点开始游戏",
+    messageT: 2,
     shake: 0,
+    kills: 0,
+    runGold: 0,
+    settled: false,
+    revived: false,
+    watchingAd: false,
+    rerolled: false,
+    doubled: false,
+    floats: [],
+    xp: 0,
+    xpNeed: 18,
+    xpPicks: 0,
+    resumeAfterPick: false,
+    bossIntro: 0,
   };
+  ensureDaily(meta);
   applyGrid(s);
   return s;
 }
 
 export function restart(s: GameState) {
   Object.assign(s, createState());
+}
+
+export function openTalents(s: GameState) {
+  if (s.phase === "map" || s.phase === "clear") s.phase = "talents";
+}
+
+export function openQuests(s: GameState) {
+  if (s.phase === "map" || s.phase === "clear") {
+    ensureDaily(meta);
+    s.phase = "quests";
+  }
+}
+
+export function openSettings(s: GameState) {
+  if (s.phase === "map" || s.phase === "clear") s.phase = "settings";
+}
+
+export function closeMenu(s: GameState) {
+  if (s.phase === "talents" || s.phase === "quests" || s.phase === "settings") s.phase = "map";
+}
+
+export function closeTalents(s: GameState) {
+  closeMenu(s);
+}
+
+export function enterStage(s: GameState, stageId: number) {
+  if (s.phase !== "map" && s.phase !== "clear" && s.phase !== "dead") return;
+  if (!DEV_UNLOCK_ALL_STAGES && stageId > s.unlockedStage) {
+    say(s, "先通前面的关");
+    return;
+  }
+  const st = stageOf(stageId);
+  s.stage = stageId;
+  s.wave = 1;
+  s.maxWave = st.waves;
+  s.unlocked = startBagCells(meta);
+  applyGrid(s);
+  s.items = [];
+  s.selectedOffer = null;
+  s.selectedId = null;
+  s.drag = null;
+  s.playerMaxHp = startMaxHp(meta);
+  s.playerHp = s.playerMaxHp;
+  s.buffs = { dmg: startDmgMul(meta), rate: startRateMul(meta), range: 1, crit: 0, pierce: 0, knock: 0, shield: 0, focusBoss: 0 };
+  s.shieldHp = 0;
+  s.zombies = [];
+  s.bullets = [];
+  s.particles = [];
+  s.floats = [];
+  s.fireCd = {};
+  s.kills = 0;
+  s.runGold = 0;
+  s.settled = false;
+  s.revived = false;
+  s.rerolled = false;
+  s.doubled = false;
+  s.picksLeft = 3;
+  s.xp = 0;
+  s.xpNeed = 16 + stageId;
+  s.xpPicks = 0;
+  s.resumeAfterPick = false;
+  s.bossIntro = 0;
+  markBest(meta, stageId);
+  s.offers = rollOffers(1, true);
+  s.phase = "pick";
+  say(s, `第 ${stageId} 关：开局选 3 次装备`);
+}
+
+export function startCurrent(s: GameState) {
+  const n = s.phase === "clear"
+    ? Math.min(s.stage + 1, MAX_STAGE)
+    : Math.min(Math.max(1, s.unlockedStage), MAX_STAGE);
+  enterStage(s, n);
 }
 
 function finishPick(s: GameState) {
@@ -127,6 +245,12 @@ function finishPick(s: GameState) {
     return;
   }
   s.offers = [];
+  if (s.resumeAfterPick) {
+    s.resumeAfterPick = false;
+    s.phase = "battle";
+    say(s, "继续战斗");
+    return;
+  }
   s.phase = "prepare";
   say(s, "整理背包，点开战");
 }
@@ -137,7 +261,7 @@ export function selectOffer(s: GameState, offer: Offer) {
     s.selectedOffer = offer;
     s.previewRot = false;
     s.phase = "place";
-    say(s, "点格子放下，R 旋转，右键取消");
+    say(s, "拖到格子松开，R 旋转，点取消");
     return;
   }
   applyInstant(s, offer);
@@ -154,7 +278,7 @@ function applyInstant(s: GameState, offer: Offer) {
     say(s, `回复 ${offer.amount} 生命`);
   } else if (offer.type === "buff") {
     s.buffs[offer.stat] += offer.amount;
-    say(s, offer.stat === "dmg" ? "伤害提升" : offer.stat === "rate" ? "射速提升" : "射程提升");
+    say(s, offerTitle(offer));
   }
 }
 
@@ -176,12 +300,31 @@ export function rotatePreview(s: GameState) {
   }
 }
 
+export function cycleFace(s: GameState) {
+  if (s.selectedId == null) return;
+  const it = s.items.find((x) => x.id === s.selectedId);
+  if (!it) return;
+  it.face = ((it.face + 1) % 3) as 0 | 1 | 2;
+  say(s, it.face === 0 ? "朝上：射程+" : it.face === 1 ? "朝右" : "朝左", 1);
+}
+
+export function neighborsKind(s: GameState, it: Item, kind: EquipKind) {
+  const mine = new Set(cellsOf(it).map((c) => `${c.x},${c.y}`));
+  return s.items.some((o) => {
+    if (o.id === it.id || o.kind !== kind) return false;
+    return cellsOf(o).some((c) =>
+      mine.has(`${c.x + 1},${c.y}`) || mine.has(`${c.x - 1},${c.y}`) || mine.has(`${c.x},${c.y + 1}`) || mine.has(`${c.x},${c.y - 1}`),
+    );
+  });
+}
+
 export function tryPlace(s: GameState, x: number, y: number) {
   if (s.phase !== "place" || !s.selectedOffer || s.selectedOffer.type !== "equip") return false;
   const kind = s.selectedOffer.kind;
   const merge = findMergeTarget(s, kind, 1, x, y, s.previewRot);
   if (merge) {
-    merge.level += 1;
+    bumpMerge(merge);
+    bumpQuest(meta, "merges");
     say(s, `合成 ${itemName(kind, merge.level)}`);
     finishPick(s);
     return true;
@@ -190,7 +333,7 @@ export function tryPlace(s: GameState, x: number, y: number) {
     say(s, "放不下", 1);
     return false;
   }
-  s.items.push({ id: nid(), kind, level: 1, x, y, rot: s.previewRot });
+  s.items.push({ id: nid(), kind, level: 1, x, y, rot: s.previewRot, face: 0 });
   say(s, `已装备 ${itemName(kind, 1)}`);
   finishPick(s);
   return true;
@@ -200,25 +343,39 @@ export function itemAt(s: GameState, cx: number, cy: number) {
   return s.items.find((it) => cellsOf(it).some((c) => c.x === cx && c.y === cy)) ?? null;
 }
 
-export function beginDrag(s: GameState, itemId: number, cellX: number, cellY: number) {
+export function beginDrag(
+  s: GameState,
+  itemId: number,
+  px: number,
+  py: number,
+  gx: number,
+  gy: number,
+  cell: number,
+) {
   if (s.phase !== "prepare" && s.phase !== "pick" && s.phase !== "place") return;
   const it = s.items.find((x) => x.id === itemId);
   if (!it) return;
   s.selectedId = itemId;
-  s.drag = { itemId, ox: cellX - it.x, oy: cellY - it.y, rot: it.rot };
+  s.drag = {
+    itemId,
+    grabX: px - (gx + it.x * cell),
+    grabY: py - (gy + it.y * cell),
+    rot: it.rot,
+  };
 }
 
-export function dropDrag(s: GameState, cellX: number, cellY: number) {
+export function dropDrag(s: GameState, px: number, py: number, gx: number, gy: number, cell: number) {
   if (!s.drag) return;
   const it = s.items.find((x) => x.id === s.drag!.itemId);
   const drag = s.drag;
   s.drag = null;
   if (!it) return;
-  const nx = cellX - drag.ox;
-  const ny = cellY - drag.oy;
+  const nx = Math.round((px - drag.grabX - gx) / cell);
+  const ny = Math.round((py - drag.grabY - gy) / cell);
   const merge = findMergeTarget(s, it.kind, it.level, nx, ny, it.rot, it.id);
   if (merge) {
-    merge.level += 1;
+    bumpMerge(merge);
+    bumpQuest(meta, "merges");
     s.items = s.items.filter((x) => x.id !== it.id);
     s.selectedId = merge.id;
     say(s, `合成 ${itemName(merge.kind, merge.level)}`);
@@ -232,20 +389,45 @@ export function dropDrag(s: GameState, cellX: number, cellY: number) {
   }
 }
 
+export function neighborBonus(s: GameState, it: Item) {
+  const mine = new Set(cellsOf(it).map((c) => `${c.x},${c.y}`));
+  let n = 0;
+  for (const o of s.items) {
+    if (o.id === it.id || o.kind !== it.kind) continue;
+    if (cellsOf(o).some((c) =>
+      mine.has(`${c.x + 1},${c.y}`) || mine.has(`${c.x - 1},${c.y}`) || mine.has(`${c.x},${c.y + 1}`) || mine.has(`${c.x},${c.y - 1}`),
+    )) n += 1;
+  }
+  return 1 + Math.min(3, n) * 0.1;
+}
+
 export function scrapSelected(s: GameState) {
   if ((s.phase !== "prepare" && s.phase !== "pick" && s.phase !== "place") || s.selectedId == null) return;
+  const it = s.items.find((x) => x.id === s.selectedId);
   s.items = s.items.filter((x) => x.id !== s.selectedId);
   s.selectedId = null;
-  say(s, "已拆掉");
+  if (it) {
+    const g = scrapGold(it.level);
+    addGold(meta, g);
+    say(s, `拆掉，+${g} 金`);
+  } else say(s, "已拆掉");
 }
 
 function applyHeals(s: GameState) {
-  let heal = 0;
+  const half = stageOf(s.stage).affix === "healHalf";
+  let heal = startHeal(meta);
   for (const it of s.items) {
     const h = DEFS[it.kind].heal;
     if (h) heal += h * levelMul(it.level);
   }
+  if (half) heal *= 0.5;
   if (heal > 0) s.playerHp = Math.min(s.playerMaxHp, s.playerHp + heal);
+  s.shieldHp = s.buffs.shield;
+}
+
+function bumpMerge(it: Item) {
+  it.level += 1;
+  if (Math.random() < extraMergeChance(meta)) it.level += 1;
 }
 
 export function startBattle(s: GameState) {
@@ -257,36 +439,52 @@ export function startBattle(s: GameState) {
   s.zombies = [];
   s.bullets = [];
   s.spawned = 0;
-  s.toSpawn = waveZombieCount(s.wave);
+  const boss = s.wave >= s.maxWave && stageOf(s.stage).roster.includes("boss");
+  s.toSpawn = boss ? 1 + Math.floor(waveZombieCount(s.stage, s.wave) * 0.35) : waveZombieCount(s.stage, s.wave);
   s.spawnTimer = 0.2;
   s.waveClearTimer = 0;
   s.phase = "battle";
   applyHeals(s);
-  say(s, `第 ${s.wave} 波来袭`);
+  const tag = affixName(stageOf(s.stage).affix);
+  s.bossIntro = boss ? 0.7 : 0;
+  say(s, boss ? `第 ${s.wave} 波 · 尸王` : tag ? `第 ${s.wave}/${s.maxWave} 波 · ${tag}` : `第 ${s.wave}/${s.maxWave} 波来袭`);
 }
 
 function spawnZombie(s: GameState) {
-  const hp = zombieHp(s.wave);
+  const bossWave = s.wave >= s.maxWave && stageOf(s.stage).roster.includes("boss");
+  const kind = pickZombieKind(s.stage, s.wave, bossWave && s.spawned === 0);
+  const hp = zombieHp(s.stage, s.wave, kind);
   const z: Zombie = {
     id: nid(),
+    kind,
     x: 48 + Math.random() * (ARENA.w - 96),
     y: -28 - Math.random() * 36,
     hp,
     maxHp: hp,
-    speed: zombieSpeed(s.wave) * (0.88 + Math.random() * 0.24),
-    radius: 12 + Math.random() * 3,
-    dmg: zombieDmg(s.wave),
+    speed: zombieSpeed(s.stage, s.wave, kind) * (0.9 + Math.random() * 0.2),
+    radius: kind === "boss" ? 22 : kind === "tank" || kind === "shielder" ? 16 : 12,
+    dmg: zombieDmg(s.stage, s.wave, kind),
+    spitCd: 1.4,
+    slowT: 0,
+    freezeT: 0,
+    burnT: 0,
+    burnDps: 0,
+    dashT: kind === "charger" ? 1.6 : 0,
+    plate: kind === "shielder" ? Math.floor(hp * 0.45) : 0,
   };
   s.zombies.push(z);
 }
 
-function nearestZombie(s: GameState, range: number) {
+function pickTarget(s: GameState, range: number, gun: EquipKind) {
   let best: Zombie | null = null;
-  let bestD = range;
+  let bestScore = -1;
   for (const z of s.zombies) {
+    if (z.hp <= 0) continue;
     const d = Math.hypot(z.x - PLAYER.x, z.y - PLAYER.y);
-    if (d < bestD) {
-      bestD = d;
+    if (d > range) continue;
+    const score = threatOf(z.kind) * vsMul(gun, z.kind) + (1 - d / range) + (s.buffs.focusBoss && z.kind === "boss" ? 6 : 0);
+    if (score > bestScore) {
+      bestScore = score;
       best = z;
     }
   }
@@ -299,11 +497,16 @@ function fireWeapons(s: GameState, dt: number) {
     if (def.dps <= 0) continue;
     s.fireCd[it.id] = (s.fireCd[it.id] ?? 0) - dt;
     if (s.fireCd[it.id] > 0) continue;
-    const range = def.range * s.buffs.range;
-    const target = nearestZombie(s, range);
+    const night = stageOf(s.stage).affix === "night" ? 0.85 : stageOf(s.stage).affix === "fog" ? 0.75 : 1;
+    const faceRange = it.face === 0 ? 1.15 : 1;
+    const range = def.range * s.buffs.range * night * faceRange;
+    const target = pickTarget(s, range, it.kind);
     if (!target) continue;
     s.fireCd[it.id] = 1 / (def.fireRate * s.buffs.rate);
-    const mul = levelMul(it.level) * s.buffs.dmg;
+    const crit = Math.random() < s.buffs.crit ? 1.8 : 1;
+    const mul = levelMul(it.level) * s.buffs.dmg * neighborBonus(s, it) * crit;
+    const frostRifle = it.kind === "frost" && neighborsKind(s, it, "rifle") || it.kind === "rifle" && neighborsKind(s, it, "frost");
+    const bombShot = it.kind === "bomb" && neighborsKind(s, it, "shotgun") || it.kind === "shotgun" && neighborsKind(s, it, "bomb");
     const shots = it.kind === "shotgun" ? 5 : 1;
     const base = Math.atan2(target.y - PLAYER.y, target.x - PLAYER.x);
     for (let i = 0; i < shots; i++) {
@@ -314,11 +517,76 @@ function fireWeapons(s: GameState, dt: number) {
         vx: Math.cos(ang) * def.bulletSpeed,
         vy: Math.sin(ang) * def.bulletSpeed,
         dmg: ((def.dps / def.fireRate) * mul) / shots,
-        life: it.kind === "laser" ? 0.18 : 1.15,
-        color: def.bullet,
+        life: it.kind === "laser" ? 0.2 : 1.15,
+        color: crit > 1 ? "#fff" : def.bullet,
         kind: it.kind,
+        pierce: (def.pierce ?? 0) + s.buffs.pierce + (frostRifle ? 2 : 0),
+        splash: (def.splash ?? 0) * (bombShot ? 1.4 : 1),
+        slow: (def.slow ?? 0) || (frostRifle && it.kind === "rifle" ? 0.55 : 0),
+        burn: it.kind === "laser" ? 8 * mul : 0,
+        freeze: it.kind === "frost" ? 0.55 : 0,
+        knock: s.buffs.knock,
       });
     }
+  }
+}
+
+function floatAt(s: GameState, x: number, y: number, text: string, color: string) {
+  s.floats.push({ x, y, text, color, life: 0.7 });
+}
+
+function creditKill(s: GameState, z: Zombie) {
+  if ((z as Zombie & { counted?: boolean }).counted) return;
+  (z as Zombie & { counted?: boolean }).counted = true;
+  s.kills += 1;
+  const g = killGold(z.kind);
+  s.runGold += g;
+  floatAt(s, z.x, z.y - 10, `+${g}`, "#ffe66d");
+  const xpGain = z.kind === "boss" ? 8 : z.kind === "walker" ? 1 : 2;
+  s.xp += xpGain;
+  if (s.xp >= s.xpNeed && s.xpPicks < 2 && s.phase === "battle") {
+    s.xp -= s.xpNeed;
+    s.xpNeed = Math.floor(s.xpNeed * 1.25);
+    s.xpPicks += 1;
+    s.picksLeft = 1;
+    s.resumeAfterPick = true;
+    s.offers = rollOffers(s.wave);
+    s.phase = "pick";
+    say(s, "升级！再选一次");
+  }
+}
+
+function hitZombie(s: GameState, z: Zombie, b: Bullet) {
+  let dmg = b.dmg * vsMul(b.kind, z.kind);
+  const st = stageOf(s.stage);
+  if (st.affix === "armor") dmg *= 0.78;
+  if (st.affix === "frail") dmg *= 1.25;
+  if (z.plate > 0) {
+    const soak = Math.min(z.plate, dmg);
+    z.plate -= soak;
+    dmg -= soak;
+  }
+  z.hp -= dmg;
+  floatAt(s, z.x + (Math.random() - 0.5) * 16, z.y - 8, `${Math.round(dmg)}`, b.color);
+  if (b.slow) z.slowT = Math.max(z.slowT, 1.1);
+  if (b.freeze) z.freezeT = Math.max(z.freezeT, b.freeze);
+  if (b.knock) {
+    const d = Math.hypot(z.x - PLAYER.x, z.y - PLAYER.y) || 1;
+    z.x += ((z.x - PLAYER.x) / d) * b.knock;
+    z.y += ((z.y - PLAYER.y) / d) * b.knock;
+  }
+  if (b.burn) {
+    z.burnT = Math.max(z.burnT, 1.4);
+    z.burnDps = Math.max(z.burnDps, b.burn);
+  }
+  if (b.splash) {
+    for (const o of s.zombies) {
+      if (o.id === z.id || o.hp <= 0) continue;
+      if (Math.hypot(o.x - z.x, o.y - z.y) <= b.splash) o.hp -= b.dmg * 0.45;
+    }
+    burst(s, z.x, z.y, b.color, 10);
+  } else {
+    burst(s, z.x, z.y, "#ff6b6b", 4);
   }
 }
 
@@ -339,10 +607,60 @@ function burst(s: GameState, x: number, y: number, color: string, n = 8) {
   }
 }
 
+function settleRun(s: GameState, bonus = 1) {
+  if (s.settled) return;
+  s.settled = true;
+  const extra = clearGold(s.stage, s.wave, s.kills);
+  const gain = Math.floor((s.runGold + extra) * bonus);
+  addGold(meta, gain);
+  s.runGold = gain;
+  bumpQuest(meta, "kills", s.kills);
+  if (s.phase === "clear") {
+    bumpQuest(meta, "clear");
+    unlockStage(meta, Math.min(MAX_STAGE, s.stage + 1));
+    s.unlockedStage = meta.unlockedStage;
+    saveMeta(meta);
+  }
+}
+
+export async function rerollOffers(s: GameState) {
+  if (s.phase !== "pick" || s.rerolled || s.watchingAd) return;
+  s.watchingAd = true;
+  const ok = await watchRewarded();
+  s.watchingAd = false;
+  if (!ok) {
+    say(s, "广告没看完");
+    return;
+  }
+  s.rerolled = true;
+  s.offers = rollOffers(s.wave, s.wave === 1 && s.picksLeft >= 3);
+  say(s, "已换一批");
+}
+
+export async function doubleSettle(s: GameState) {
+  if (s.doubled || s.watchingAd) return;
+  if (s.phase !== "clear" && s.phase !== "dead") return;
+  if (s.phase === "dead" && !s.settled) settleRun(s);
+  if (s.phase === "clear" && !s.settled) settleRun(s);
+  s.watchingAd = true;
+  const ok = await watchRewarded();
+  s.watchingAd = false;
+  if (!ok) {
+    say(s, "广告没看完");
+    return;
+  }
+  s.doubled = true;
+  addGold(meta, s.runGold);
+  s.runGold *= 2;
+  say(s, "结算已双倍");
+}
+
 function afterWave(s: GameState) {
   if (s.wave >= s.maxWave) {
-    s.phase = "win";
-    say(s, "通关了，点击重开", 99);
+    if (s.stage >= s.unlockedStage && s.stage < MAX_STAGE) s.unlockedStage = s.stage + 1;
+    s.phase = "clear";
+    settleRun(s);
+    say(s, `第 ${s.stage} 关通关`, 99);
     return;
   }
   s.wave += 1;
@@ -351,12 +669,37 @@ function afterWave(s: GameState) {
   s.picksLeft = 1;
   s.offers = rollOffers(s.wave);
   s.phase = "pick";
-  say(s, `第 ${s.wave} 波：格子 +2，再选 1 次`);
+  say(s, `第 ${s.wave}/${s.maxWave} 波：格子 +2，再选 1 次`);
+}
+
+export function giveUp(s: GameState) {
+  if (s.phase === "dead" && !s.settled) settleRun(s);
+  s.phase = "map";
+}
+
+export async function revive(s: GameState) {
+  if (s.phase !== "dead" || s.revived || s.watchingAd) return;
+  s.watchingAd = true;
+  const ok = await watchRewarded();
+  s.watchingAd = false;
+  if (!ok) {
+    say(s, "广告没看完");
+    return;
+  }
+  s.revived = true;
+  s.playerHp = Math.max(24, s.playerMaxHp * 0.5);
+  s.phase = "battle";
+  say(s, "复活，再战");
 }
 
 export function update(s: GameState, dt: number) {
   s.messageT = Math.max(0, s.messageT - dt);
   s.shake = Math.max(0, s.shake - dt * 8);
+  for (const f of s.floats) {
+    f.life -= dt;
+    f.y -= 28 * dt;
+  }
+  s.floats = s.floats.filter((f) => f.life > 0);
   for (const p of s.particles) {
     p.life -= dt;
     p.x += p.vx * dt;
@@ -364,6 +707,16 @@ export function update(s: GameState, dt: number) {
   }
   s.particles = s.particles.filter((p) => p.life > 0);
   if (s.phase !== "battle") return;
+  if (s.bossIntro > 0) {
+    s.bossIntro = Math.max(0, s.bossIntro - dt);
+    s.shake = 6;
+    return;
+  }
+  const aff = stageOf(s.stage).affix;
+  if (aff === "drain") s.playerHp -= 1.8 * dt;
+  if (aff === "regen") {
+    for (const z of s.zombies) if (z.hp > 0) z.hp = Math.min(z.maxHp, z.hp + z.maxHp * 0.03 * dt);
+  }
 
   if (s.spawned < s.toSpawn) {
     s.spawnTimer -= dt;
@@ -380,13 +733,24 @@ export function update(s: GameState, dt: number) {
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     b.life -= dt;
+    if (b.hostile) {
+      if (Math.hypot(b.x - PLAYER.x, b.y - PLAYER.y) < PLAYER.r + 4) {
+        s.playerHp -= b.dmg;
+        b.life = 0;
+        s.shake = 5;
+      }
+      continue;
+    }
     for (const z of s.zombies) {
       if (z.hp <= 0) continue;
       if (Math.hypot(b.x - z.x, b.y - z.y) < z.radius + 3) {
-        z.hp -= b.dmg;
-        b.life = 0;
-        burst(s, z.x, z.y, "#ff6b6b", 4);
-        break;
+        hitZombie(s, z, b);
+        if ((b.pierce ?? 0) > 0) {
+          b.pierce = (b.pierce ?? 1) - 1;
+        } else {
+          b.life = 0;
+          break;
+        }
       }
     }
   }
@@ -394,23 +758,102 @@ export function update(s: GameState, dt: number) {
 
   for (const z of s.zombies) {
     if (z.hp <= 0) continue;
+    z.slowT = Math.max(0, z.slowT - dt);
+    z.freezeT = Math.max(0, z.freezeT - dt);
+    if (z.burnT > 0) {
+      z.burnT -= dt;
+      z.hp -= z.burnDps * dt;
+    }
     const dx = PLAYER.x - z.x;
     const dy = PLAYER.y - z.y;
     const d = Math.hypot(dx, dy) || 1;
-    z.x += (dx / d) * z.speed * dt;
-    z.y += (dy / d) * z.speed * dt;
+    if (z.kind === "charger") {
+      z.dashT -= dt;
+      if (z.dashT <= 0) z.dashT = 2.4;
+    }
+    const charging = z.kind === "charger" && z.dashT < 0.45;
+    const spd = z.freezeT > 0 ? 0 : z.speed * (z.slowT > 0 ? 0.45 : 1) * (charging ? 2.4 : 1);
+    z.x += (dx / d) * spd * dt;
+    z.y += (dy / d) * spd * dt;
+    if (z.kind === "healer") {
+      z.spitCd -= dt;
+      if (z.spitCd <= 0) {
+        z.spitCd = 2.2;
+        for (const o of s.zombies) {
+          if (o.hp <= 0 || o.id === z.id) continue;
+          if (Math.hypot(o.x - z.x, o.y - z.y) < 80) o.hp = Math.min(o.maxHp, o.hp + o.maxHp * 0.08);
+        }
+      }
+    }
+    if (z.kind === "spitter") {
+      z.spitCd -= dt;
+      if (z.spitCd <= 0 && d < 260) {
+        z.spitCd = 1.8;
+        s.bullets.push({
+          x: z.x,
+          y: z.y,
+          vx: (dx / d) * 180,
+          vy: (dy / d) * 180,
+          dmg: z.dmg * 4,
+          life: 1.4,
+          color: "#95d5b2",
+          kind: "heal",
+          hostile: true,
+        });
+      }
+    }
     if (d < z.radius + PLAYER.r) {
-      s.playerHp -= z.dmg * dt;
-      s.shake = 4;
+      const frail = stageOf(s.stage).affix === "frail" ? 1.25 : 1;
+      const raw = (z.kind === "bomber" ? z.dmg : z.dmg * dt) * frail;
+      const absorbed = Math.min(s.shieldHp, raw);
+      s.shieldHp -= absorbed;
+      const left = raw - absorbed;
+      if (z.kind === "bomber") {
+        s.playerHp -= left;
+        z.hp = 0;
+        burst(s, z.x, z.y, "#e09f3e", 18);
+        s.shake = 7;
+      } else {
+        s.playerHp -= left;
+        s.shake = 4;
+      }
     }
   }
-  for (const z of s.zombies) if (z.hp <= 0) burst(s, z.x, z.y, "#9b2226", 14);
+  for (const z of s.zombies) {
+    if (z.hp <= 0) {
+      creditKill(s, z);
+      if (z.kind === "splitter") {
+        for (let i = 0; i < 2; i++) {
+          const hp = Math.max(6, z.maxHp * 0.28);
+          s.zombies.push({
+            id: nid(),
+            kind: "walker",
+            x: z.x + (i === 0 ? -14 : 14),
+            y: z.y,
+            hp,
+            maxHp: hp,
+            speed: z.speed * 1.15,
+            radius: 9,
+            dmg: z.dmg * 0.6,
+            spitCd: 1,
+            slowT: 0,
+            freezeT: 0,
+            burnT: 0,
+            burnDps: 0,
+            dashT: 0,
+            plate: 0,
+          });
+        }
+      }
+      if (z.kind !== "bomber") burst(s, z.x, z.y, "#9b2226", 14);
+    }
+  }
   s.zombies = s.zombies.filter((z) => z.hp > 0);
 
   if (s.playerHp <= 0) {
     s.playerHp = 0;
     s.phase = "dead";
-    say(s, "被撕碎了，点击重开", 99);
+    say(s, s.revived ? "再次倒下" : "被撕碎了", 99);
     return;
   }
 

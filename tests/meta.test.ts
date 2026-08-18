@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { clearRaw } from "../src/platform";
+import {
+  addGold,
+  buyTalent,
+  bumpQuest,
+  canClaimLogin,
+  claimBonus,
+  claimLogin,
+  claimQuest,
+  ensureDaily,
+  loadMeta,
+  loginRewardAmount,
+  markBest,
+  setNowForTests,
+  unlockStage,
+} from "../src/meta";
+
+function date(y: number, m: number, d: number) {
+  return () => new Date(y, m - 1, d, 12);
+}
+
+beforeEach(() => {
+  clearRaw();
+  setNowForTests(date(2026, 4, 1));
+});
+
+afterEach(() => {
+  setNowForTests(null);
+  clearRaw();
+});
+
+describe("login", () => {
+  it("claims once per day", () => {
+    const m = loadMeta();
+    ensureDaily(m);
+    expect(canClaimLogin(m)).toBe(true);
+    expect(claimLogin(m)).toBeNull();
+    expect(m.gold).toBe(loginRewardAmount(m));
+    expect(claimLogin(m)).toBe("今天领过了");
+  });
+
+  it("streak increases next day", () => {
+    const m = loadMeta();
+    ensureDaily(m);
+    claimLogin(m);
+    const day1 = m.streak;
+    setNowForTests(date(2026, 4, 2));
+    ensureDaily(m);
+    expect(m.streak).toBe(day1 + 1);
+    expect(canClaimLogin(m)).toBe(true);
+  });
+
+  it("streak resets after a gap", () => {
+    const m = loadMeta();
+    ensureDaily(m);
+    claimLogin(m);
+    setNowForTests(date(2026, 4, 4));
+    ensureDaily(m);
+    expect(m.streak).toBe(1);
+  });
+});
+
+describe("quests", () => {
+  it("cannot claim unfinished", () => {
+    const m = loadMeta();
+    ensureDaily(m);
+    expect(claimQuest(m, "clear")).toBe("还没完成");
+  });
+
+  it("claim and bonus", () => {
+    const m = loadMeta();
+    ensureDaily(m);
+    bumpQuest(m, "clear", 1);
+    bumpQuest(m, "kills", 40);
+    bumpQuest(m, "merges", 3);
+    expect(claimQuest(m, "clear")).toBeNull();
+    expect(claimQuest(m, "kills")).toBeNull();
+    expect(claimQuest(m, "merges")).toBeNull();
+    expect(claimQuest(m, "clear")).toBe("领过了");
+    expect(claimBonus(m)).toBeNull();
+    expect(claimBonus(m)).toBe("领过了");
+  });
+
+  it("resets next day", () => {
+    const m = loadMeta();
+    ensureDaily(m);
+    bumpQuest(m, "clear", 1);
+    setNowForTests(date(2026, 4, 2));
+    ensureDaily(m);
+    expect(m.quests[0].progress).toBe(0);
+  });
+});
+
+describe("progress", () => {
+  it("talent spend and unlock", () => {
+    const m = loadMeta();
+    expect(buyTalent(m, "hp")).toBe("金币不够");
+    addGold(m, 100);
+    expect(buyTalent(m, "hp")).toBeNull();
+    expect(m.talents.hp).toBe(1);
+    unlockStage(m, 4);
+    expect(m.unlockedStage).toBe(4);
+    markBest(m, 3);
+    expect(m.bestStage).toBe(4);
+  });
+});

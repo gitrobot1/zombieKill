@@ -1,5 +1,13 @@
-import { DEFS, offerSub, offerTitle, sizeOf } from "./data";
-import { ARENA, PLAYER, canPlace, findMergeTarget, isUnlocked } from "./game";
+import { DEFS, MAX_STAGE, ZOMBIE_STYLE, offerSub, offerTitle, sizeOf, stageOf, unlockNote } from "./data";
+import { talentCost } from "./economy";
+import { ARENA, PLAYER, canPlace, findMergeTarget, isUnlocked, meta } from "./game";
+import {
+  TALENTS,
+  allQuestsDone,
+  canClaimBonus,
+  canClaimLogin,
+  loginRewardAmount,
+} from "./meta";
 import type { GameState, Item } from "./types";
 
 export interface Layout {
@@ -13,6 +21,21 @@ export interface Layout {
   scrap: { x: number; y: number; w: number; h: number };
   cancel: { x: number; y: number; w: number; h: number };
   hud: { x: number; y: number; w: number; h: number };
+  playBtn: { x: number; y: number; w: number; h: number };
+  talentBtn: { x: number; y: number; w: number; h: number };
+  questBtn: { x: number; y: number; w: number; h: number };
+  setBtn: { x: number; y: number; w: number; h: number };
+  loginBtn: { x: number; y: number; w: number; h: number };
+  backBtn: { x: number; y: number; w: number; h: number };
+  reviveBtn: { x: number; y: number; w: number; h: number };
+  giveUpBtn: { x: number; y: number; w: number; h: number };
+  rerollBtn: { x: number; y: number; w: number; h: number };
+  doubleBtn: { x: number; y: number; w: number; h: number };
+  talentRows: { id: string; x: number; y: number; w: number; h: number }[];
+  questRows: { i: number; x: number; y: number; w: number; h: number }[];
+  bonusBtn: { x: number; y: number; w: number; h: number };
+  dmgToggle: { x: number; y: number; w: number; h: number };
+  faceBtn: { x: number; y: number; w: number; h: number };
 }
 
 const VW = 390;
@@ -43,11 +66,41 @@ export function computeLayout(cw: number, ch: number): Layout {
     scrap: { x: 16, y: 728, w: 86, h: 40 },
     cancel: { x: 110, y: 728, w: 86, h: 40 },
     hud: { x: 12, y: 10, w: 366, h: 46 },
+    playBtn: { x: 55, y: 318, w: 280, h: 58 },
+    talentBtn: { x: 55, y: 390, w: 132, h: 44 },
+    questBtn: { x: 203, y: 390, w: 132, h: 44 },
+    setBtn: { x: 55, y: 446, w: 132, h: 40 },
+    loginBtn: { x: 203, y: 446, w: 132, h: 40 },
+    backBtn: { x: 24, y: 98, w: 90, h: 36 },
+    reviveBtn: { x: 55, y: 400, w: 280, h: 44 },
+    giveUpBtn: { x: 55, y: 508, w: 280, h: 42 },
+    rerollBtn: { x: 210, y: 728, w: 164, h: 40 },
+    doubleBtn: { x: 55, y: 454, w: 280, h: 44 },
+    talentRows: TALENTS.map((t, i) => ({ id: t.id, x: 24, y: 168 + i * 86, w: 342, h: 78 })),
+    questRows: [0, 1, 2].map((i) => ({ i, x: 24, y: 168 + i * 90, w: 342, h: 80 })),
+    bonusBtn: { x: 55, y: 450, w: 280, h: 44 },
+    dmgToggle: { x: 55, y: 180, w: 280, h: 52 },
+    faceBtn: { x: 110, y: 728, w: 86, h: 40 },
   };
 }
 
 export function screenToView(l: Layout, sx: number, sy: number) {
   return { x: (sx - l.ox) / l.scale, y: (sy - l.oy) / l.scale };
+}
+
+function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number) {
+  const chars = [...text];
+  let line = "";
+  let yy = y;
+  for (const ch of chars) {
+    const next = line + ch;
+    if (ctx.measureText(next).width > maxW && line) {
+      ctx.fillText(line, x, yy);
+      line = ch;
+      yy += 12;
+    } else line = next;
+  }
+  if (line) ctx.fillText(line, x, yy);
 }
 
 function rrect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -61,10 +114,37 @@ function rrect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h
   ctx.closePath();
 }
 
-export function gridOrigin(s: GameState, l: Layout) {
-  const cell = Math.min(l.grid.cell, Math.floor(358 / Math.max(s.gridW, s.gridH)));
-  const gw = s.gridW * cell;
-  return { gx: (VW - gw) / 2, gy: l.grid.y, cell };
+export function unlockedBounds(s: GameState) {
+  let minX = s.gridW;
+  let minY = s.gridH;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < s.gridH; y++) {
+    for (let x = 0; x < s.gridW; x++) {
+      if (!isUnlocked(s, x, y)) continue;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  if (maxX < 0) return { minX: 0, minY: 0, maxX: s.gridW - 1, maxY: s.gridH - 1 };
+  return { minX, minY, maxX, maxY };
+}
+
+export function gridOrigin(s: GameState, _l: Layout) {
+  const cell = Math.min(52, Math.floor(340 / Math.max(s.gridW, s.gridH)));
+  const b = unlockedBounds(s);
+  const visW = (b.maxX - b.minX + 1) * cell;
+  const visH = (b.maxY - b.minY + 1) * cell;
+  const top = 108;
+  const bottom = 616;
+  return {
+    gx: (VW - visW) / 2 - b.minX * cell,
+    gy: top + (bottom - top - visH) / 2 - b.minY * cell,
+    cell,
+    bounds: b,
+  };
 }
 
 function isBagOpen(s: GameState) {
@@ -100,6 +180,19 @@ function drawGlyph(ctx: CanvasRenderingContext2D, kind: Item["kind"], cx: number
     ctx.lineTo(-s * 0.22, s * 0.22);
     ctx.closePath();
     ctx.fill();
+  } else if (kind === "frost") {
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 0.24);
+    ctx.lineTo(s * 0.08, 0);
+    ctx.lineTo(0, s * 0.24);
+    ctx.lineTo(-s * 0.08, 0);
+    ctx.closePath();
+    ctx.fill();
+  } else if (kind === "bomb") {
+    ctx.beginPath();
+    ctx.arc(0, s * 0.04, s * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(-s * 0.03, -s * 0.22, s * 0.06, s * 0.12);
   } else {
     ctx.beginPath();
     ctx.moveTo(0, -s * 0.22);
@@ -135,6 +228,25 @@ function drawItemBody(ctx: CanvasRenderingContext2D, it: Item, gx: number, gy: n
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(`Lv${it.level}`, x + bw / 2, y + bh - 11);
+  ctx.fillStyle = "#ffe066";
+  const cx = x + bw / 2;
+  const cy = y + 8;
+  ctx.beginPath();
+  if (it.face === 0) {
+    ctx.moveTo(cx, cy - 4);
+    ctx.lineTo(cx - 4, cy + 3);
+    ctx.lineTo(cx + 4, cy + 3);
+  } else if (it.face === 1) {
+    ctx.moveTo(cx + 5, cy);
+    ctx.lineTo(cx - 2, cy - 4);
+    ctx.lineTo(cx - 2, cy + 4);
+  } else {
+    ctx.moveTo(cx - 5, cy);
+    ctx.lineTo(cx + 2, cy - 4);
+    ctx.lineTo(cx + 2, cy + 4);
+  }
+  ctx.closePath();
+  ctx.fill();
 }
 
 export function draw(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
@@ -142,10 +254,81 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   ctx.clearRect(-40, -40, VW + 80, VH + 80);
   ctx.fillStyle = "#0b0d10";
   ctx.fillRect(0, 0, VW, VH);
+  if (s.phase === "map" || s.phase === "clear") {
+    drawMap(ctx, s, l);
+    drawHint(ctx, s);
+    return;
+  }
+  if (s.phase === "talents" || s.phase === "quests" || s.phase === "settings") {
+    if (s.phase === "talents") drawTalents(ctx, s, l);
+    if (s.phase === "quests") drawQuests(ctx, s, l);
+    if (s.phase === "settings") drawSettings(ctx, s, l);
+    drawHint(ctx, s);
+    return;
+  }
   drawHud(ctx, s, l);
   drawArena(ctx, s, l);
   if (isBagOpen(s)) drawBagModal(ctx, s, l);
+  if (s.phase === "dead") drawDead(ctx, s, l);
   drawHint(ctx, s);
+}
+
+function drawMap(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
+  ctx.fillStyle = "#10140f";
+  ctx.fillRect(0, 0, VW, VH);
+  const cur = Math.min(s.unlockedStage, MAX_STAGE);
+  const st = stageOf(cur);
+  ctx.fillStyle = "#8b95a5";
+  ctx.font = "14px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText(s.phase === "clear" ? "通关" : "末世背包", VW / 2, 72);
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 42px sans-serif";
+  ctx.fillText(s.phase === "clear" ? `第 ${s.stage} 关` : `第 ${cur} 关`, VW / 2, 100);
+  ctx.fillStyle = "#8b95a5";
+  ctx.font = "13px sans-serif";
+  ctx.fillText(`最高 第 ${meta.bestStage} 关`, VW / 2, 152);
+  ctx.fillStyle = "#ffe66d";
+  ctx.font = "16px sans-serif";
+  ctx.fillText(`金币 ${meta.gold}`, VW / 2, 176);
+  ctx.fillStyle = "#8b95a5";
+  ctx.font = "13px sans-serif";
+  const note = unlockNote(s.phase === "clear" ? Math.min(s.stage + 1, MAX_STAGE) : cur);
+  ctx.fillText(s.phase === "clear" ? `+${s.runGold} 金  ·  继续下一关` : note || `${st.waves} 波`, VW / 2, 202);
+
+  ctx.fillStyle = "#2d6a4f";
+  rrect(ctx, l.playBtn.x, l.playBtn.y, l.playBtn.w, l.playBtn.h, 14);
+  ctx.fill();
+  ctx.fillStyle = "#d8f3dc";
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(s.phase === "clear" ? "下一关" : "开始游戏", l.playBtn.x + l.playBtn.w / 2, l.playBtn.y + l.playBtn.h / 2);
+
+  const small = (b: { x: number; y: number; w: number; h: number }, label: string) => {
+    ctx.fillStyle = "#1c241c";
+    rrect(ctx, b.x, b.y, b.w, b.h, 10);
+    ctx.fill();
+    ctx.strokeStyle = "#4a6741";
+    ctx.stroke();
+    ctx.fillStyle = "#d8f3dc";
+    ctx.font = "bold 15px sans-serif";
+    ctx.fillText(label, b.x + b.w / 2, b.y + b.h / 2);
+  };
+  small(l.talentBtn, "天赋");
+  small(l.questBtn, "每日");
+  small(l.setBtn, "设置");
+  small(l.loginBtn, canClaimLogin(meta) ? `签到 +${loginRewardAmount(meta)}` : "已签到");
+
+  if (s.phase === "clear" && !s.doubled) {
+    ctx.fillStyle = s.watchingAd ? "#3d4a3d" : "#457b9d";
+    rrect(ctx, l.doubleBtn.x, l.doubleBtn.y + 80, l.doubleBtn.w, l.doubleBtn.h, 12);
+    ctx.fill();
+    ctx.fillStyle = "#d8f3dc";
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText(s.watchingAd ? "看广告中…" : "看广告双倍结算", l.doubleBtn.x + l.doubleBtn.w / 2, l.doubleBtn.y + 80 + l.doubleBtn.h / 2);
+  }
 }
 
 function drawHud(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
@@ -157,7 +340,7 @@ function drawHud(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   ctx.font = "bold 15px sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(`${s.wave}/${s.maxWave}`, x + 12, y + l.hud.h / 2);
+  ctx.fillText(`第${s.stage}关 ${s.wave}/${s.maxWave}`, x + 12, y + l.hud.h / 2);
 
   const ratio = s.playerHp / s.playerMaxHp;
   const bx = x + 86;
@@ -172,15 +355,176 @@ function drawHud(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   ctx.fillStyle = "#fff";
   ctx.font = "10px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(`${Math.ceil(s.playerHp)} / ${s.playerMaxHp}`, bx + bw / 2, by + 7);
+  ctx.fillText(`${Math.ceil(s.playerHp)} / ${s.playerMaxHp}${s.shieldHp > 0 ? ` 盾${Math.ceil(s.shieldHp)}` : ""}`, bx + bw / 2, by + 7);
+}
+
+function drawTalents(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
+  ctx.fillStyle = "#10140f";
+  ctx.fillRect(0, 0, VW, VH);
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("天赋", VW / 2, 28);
+  ctx.fillStyle = "#ffe66d";
+  ctx.font = "14px sans-serif";
+  ctx.fillText(`金币 ${meta.gold}`, VW / 2, 58);
+
+  ctx.fillStyle = "#3b2f20";
+  rrect(ctx, l.backBtn.x, l.backBtn.y, l.backBtn.w, l.backBtn.h, 8);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e7";
+  ctx.font = "13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("返回", l.backBtn.x + l.backBtn.w / 2, l.backBtn.y + l.backBtn.h / 2);
+
+  for (const row of l.talentRows) {
+    const def = TALENTS.find((t) => t.id === row.id);
+    if (!def) continue;
+    const lv = meta.talents[def.id];
+    ctx.fillStyle = "#1c241c";
+    rrect(ctx, row.x, row.y, row.w, row.h, 12);
+    ctx.fill();
+    ctx.strokeStyle = "#4a6741";
+    ctx.stroke();
+    ctx.fillStyle = "#e8edf2";
+    ctx.font = "bold 15px sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(`${def.name}  ${lv}/${def.max}`, row.x + 14, row.y + 12);
+    ctx.fillStyle = "#b7c4b0";
+    ctx.font = "12px sans-serif";
+    ctx.fillText(def.desc(lv), row.x + 14, row.y + 36);
+    const cost = talentCost(lv);
+    ctx.fillStyle = lv >= def.max ? "#6c757d" : meta.gold >= cost ? "#ffe66d" : "#e63946";
+    ctx.textAlign = "right";
+    ctx.fillText(lv >= def.max ? "满级" : `升级 ${cost}`, row.x + row.w - 14, row.y + 36);
+  }
+}
+
+function drawQuests(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
+  ctx.fillStyle = "#10140f";
+  ctx.fillRect(0, 0, VW, VH);
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("每日任务", VW / 2, 28);
+  ctx.fillStyle = "#ffe66d";
+  ctx.font = "14px sans-serif";
+  ctx.fillText(`金币 ${meta.gold}`, VW / 2, 58);
+  ctx.fillStyle = "#3b2f20";
+  rrect(ctx, l.backBtn.x, l.backBtn.y, l.backBtn.w, l.backBtn.h, 8);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e7";
+  ctx.font = "13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("返回", l.backBtn.x + l.backBtn.w / 2, l.backBtn.y + l.backBtn.h / 2);
+
+  meta.quests.forEach((q, i) => {
+    const row = l.questRows[i];
+    ctx.fillStyle = "#1c241c";
+    rrect(ctx, row.x, row.y, row.w, row.h, 12);
+    ctx.fill();
+    ctx.fillStyle = "#e8edf2";
+    ctx.font = "bold 15px sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(q.name, row.x + 14, row.y + 12);
+    ctx.fillStyle = "#b7c4b0";
+    ctx.font = "12px sans-serif";
+    ctx.fillText(`${q.progress}/${q.need}  ·  +${q.reward}金`, row.x + 14, row.y + 38);
+    ctx.textAlign = "right";
+    ctx.fillStyle = q.claimed ? "#6c757d" : q.progress >= q.need ? "#ffe66d" : "#8b95a5";
+    ctx.fillText(q.claimed ? "已领" : q.progress >= q.need ? "领取" : "进行中", row.x + row.w - 14, row.y + 38);
+  });
+
+  ctx.fillStyle = canClaimBonus(meta) ? "#2d6a4f" : "#1c241c";
+  rrect(ctx, l.bonusBtn.x, l.bonusBtn.y, l.bonusBtn.w, l.bonusBtn.h, 12);
+  ctx.fill();
+  ctx.fillStyle = "#d8f3dc";
+  ctx.font = "bold 15px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(canClaimBonus(meta) ? "全清奖励 +80" : allQuestsDone(meta) ? "全清已领" : "做完 3 条领全清奖", l.bonusBtn.x + l.bonusBtn.w / 2, l.bonusBtn.y + l.bonusBtn.h / 2);
+}
+
+function drawSettings(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
+  ctx.fillStyle = "#10140f";
+  ctx.fillRect(0, 0, VW, VH);
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("设置", VW / 2, 28);
+  ctx.fillStyle = "#3b2f20";
+  rrect(ctx, l.backBtn.x, l.backBtn.y, l.backBtn.w, l.backBtn.h, 8);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e7";
+  ctx.font = "13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("返回", l.backBtn.x + l.backBtn.w / 2, l.backBtn.y + l.backBtn.h / 2);
+
+  ctx.fillStyle = "#1c241c";
+  rrect(ctx, l.dmgToggle.x, l.dmgToggle.y, l.dmgToggle.w, l.dmgToggle.h, 12);
+  ctx.fill();
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 16px sans-serif";
+  ctx.fillText(meta.showDmg ? "伤害数字：开" : "伤害数字：关", l.dmgToggle.x + l.dmgToggle.w / 2, l.dmgToggle.y + l.dmgToggle.h / 2);
+}
+
+function drawDead(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
+  ctx.fillStyle = "rgba(8,6,6,0.72)";
+  ctx.fillRect(0, 64, VW, VH - 64);
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 28px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("阵亡", VW / 2, 220);
+  ctx.fillStyle = "#cfd6df";
+  ctx.font = "14px sans-serif";
+  ctx.fillText(`第 ${s.stage} 关  ${s.wave}/${s.maxWave} 波`, VW / 2, 268);
+  ctx.fillText(`击杀 ${s.kills}  ·  本局金币 ${s.runGold + (s.settled ? 0 : 20 + s.stage * 12)}`, VW / 2, 294);
+
+  if (!s.revived) {
+    ctx.fillStyle = s.watchingAd ? "#3d4a3d" : "#2d6a4f";
+    rrect(ctx, l.reviveBtn.x, l.reviveBtn.y, l.reviveBtn.w, l.reviveBtn.h, 12);
+    ctx.fill();
+    ctx.fillStyle = "#d8f3dc";
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText(s.watchingAd ? "看广告中…" : "看广告复活", l.reviveBtn.x + l.reviveBtn.w / 2, l.reviveBtn.y + l.reviveBtn.h / 2);
+  }
+
+  if (!s.doubled) {
+    ctx.fillStyle = s.watchingAd ? "#3d4a3d" : "#457b9d";
+    rrect(ctx, l.doubleBtn.x, l.doubleBtn.y, l.doubleBtn.w, l.doubleBtn.h, 12);
+    ctx.fill();
+    ctx.fillStyle = "#d8f3dc";
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText(s.watchingAd ? "看广告中…" : "看广告双倍结算", l.doubleBtn.x + l.doubleBtn.w / 2, l.doubleBtn.y + l.doubleBtn.h / 2);
+  }
+
+  ctx.fillStyle = "#3b2f20";
+  rrect(ctx, l.giveUpBtn.x, l.giveUpBtn.y, l.giveUpBtn.w, l.giveUpBtn.h, 12);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e7";
+  ctx.font = "15px sans-serif";
+  ctx.fillText(s.settled ? "回选关" : "放弃并结算", l.giveUpBtn.x + l.giveUpBtn.w / 2, l.giveUpBtn.y + l.giveUpBtn.h / 2);
 }
 
 function drawArena(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   const a = l.arena;
   ctx.save();
   ctx.translate(s.shake ? (Math.random() - 0.5) * s.shake : 0, s.shake ? (Math.random() - 0.5) * s.shake : 0);
-  ctx.fillStyle = "#141a14";
+  const aff = stageOf(s.stage).affix;
+  ctx.fillStyle = aff === "night" || aff === "fog" ? "#0b100b" : "#141a14";
   ctx.fillRect(a.x, a.y, a.w, a.h);
+  if (aff === "night" || aff === "fog") {
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.fillRect(a.x, a.y, a.w, a.h);
+  }
 
   const ax = (x: number) => a.x + (x / ARENA.w) * a.w;
   const ay = (y: number) => a.y + (y / ARENA.h) * a.h;
@@ -190,7 +534,7 @@ function drawArena(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   ctx.fillStyle = "#8b95a5";
   ctx.font = "11px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("尸潮", a.x + a.w / 2, a.y + 20);
+  ctx.fillText(`第 ${s.stage} 关 · 尸潮`, a.x + a.w / 2, a.y + 20);
 
   ctx.fillStyle = "#4cc9f0";
   ctx.beginPath();
@@ -201,16 +545,25 @@ function drawArena(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   ctx.stroke();
 
   for (const z of s.zombies) {
-    ctx.fillStyle = "#6a040f";
+    const style = ZOMBIE_STYLE[z.kind];
+    const r = z.kind === "boss" ? 18 : z.kind === "tank" || z.kind === "shielder" ? 14 : z.kind === "runner" || z.kind === "charger" ? 8 : 10;
+    ctx.fillStyle = style.color;
     ctx.beginPath();
-    ctx.arc(ax(z.x), ay(z.y), 10, 0, Math.PI * 2);
+    ctx.arc(ax(z.x), ay(z.y), r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "#e5383b";
+    ctx.strokeStyle = z.freezeT > 0 ? "#90e0ef" : z.slowT > 0 ? "#4cc9f0" : z.burnT > 0 ? "#ff0054" : style.stroke;
+    ctx.lineWidth = z.kind === "boss" || z.kind === "shielder" ? 3 : 2;
     ctx.stroke();
+    if (z.kind === "shielder" && z.plate > 0) {
+      ctx.strokeStyle = "rgba(168,218,220,0.8)";
+      ctx.beginPath();
+      ctx.arc(ax(z.x), ay(z.y), r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.fillStyle = "#222";
-    ctx.fillRect(ax(z.x) - 10, ay(z.y) - 16, 20, 3);
+    ctx.fillRect(ax(z.x) - r, ay(z.y) - r - 8, r * 2, 3);
     ctx.fillStyle = "#80ed99";
-    ctx.fillRect(ax(z.x) - 10, ay(z.y) - 16, 20 * (z.hp / z.maxHp), 3);
+    ctx.fillRect(ax(z.x) - r, ay(z.y) - r - 8, r * 2 * (z.hp / z.maxHp), 3);
   }
   for (const b of s.bullets) {
     const px = ax(b.x);
@@ -248,23 +601,38 @@ function drawArena(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   }
   ctx.globalAlpha = 1;
 
-  if (s.phase === "dead" || s.phase === "win") {
-    ctx.fillStyle = "rgba(8,6,6,0.62)";
-    ctx.fillRect(a.x, a.y, a.w, a.h);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 28px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(s.phase === "win" ? "通关" : "阵亡", a.x + a.w / 2, a.y + a.h / 2 - 12);
-    ctx.font = "14px sans-serif";
-    ctx.fillStyle = "#ffb4a2";
-    ctx.fillText("点击屏幕重新开始", a.x + a.w / 2, a.y + a.h / 2 + 22);
-  } else if (s.phase === "battle") {
+  if (s.phase === "battle") {
     ctx.fillStyle = "#cfd6df";
     ctx.font = "12px sans-serif";
     ctx.textAlign = "left";
-    ctx.fillText(`场上 ${s.zombies.length}  ·  未出 ${Math.max(0, s.toSpawn - s.spawned)}`, a.x + 12, a.y + 48);
+    ctx.fillText(`场上 ${s.zombies.length}  ·  击杀 ${s.kills}  ·  +${s.runGold}金`, a.x + 12, a.y + 48);
+    ctx.fillStyle = "#2a3038";
+    ctx.fillRect(a.x + 12, a.y + 58, 160, 6);
+    ctx.fillStyle = "#ffe66d";
+    ctx.fillRect(a.x + 12, a.y + 58, 160 * Math.min(1, s.xp / s.xpNeed), 6);
+    if (aff === "drain") {
+      ctx.fillStyle = "#e63946";
+      ctx.fillText("持续掉血", a.x + 12, a.y + 74);
+    }
   }
+  if (s.bossIntro > 0) {
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.fillRect(a.x, a.y, a.w, a.h);
+    ctx.fillStyle = "#f72585";
+    ctx.font = "bold 36px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("尸王", a.x + a.w / 2, a.y + a.h / 2);
+  }
+
+  for (const f of s.floats) {
+    if (!meta.showDmg && /^\d+$/.test(f.text)) continue;
+    ctx.globalAlpha = Math.max(0, f.life / 0.7);
+    ctx.fillStyle = f.color;
+    ctx.font = "bold 13px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(f.text, ax(f.x), ay(f.y));
+  }
+  ctx.globalAlpha = 1;
   ctx.restore();
 }
 
@@ -287,30 +655,23 @@ function drawBagModal(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     s.phase === "prepare" ? "整理背包" : s.picksLeft > 1 ? `选择装备  还剩 ${s.picksLeft} 次` : "选择装备";
   ctx.fillText(title, VW / 2, 74);
 
-  const { gx, gy, cell } = gridOrigin(s, l);
-  const gw = s.gridW * cell;
-  const gh = s.gridH * cell;
+  const { gx, gy, cell, bounds } = gridOrigin(s, l);
+  const visW = (bounds.maxX - bounds.minX + 1) * cell;
+  const visH = (bounds.maxY - bounds.minY + 1) * cell;
 
   ctx.fillStyle = "#d9c8a3";
-  rrect(ctx, gx - 10, gy - 10, gw + 20, gh + 20, 12);
+  rrect(ctx, gx + bounds.minX * cell - 10, gy + bounds.minY * cell - 10, visW + 20, visH + 20, 12);
   ctx.fill();
 
   for (let y = 0; y < s.gridH; y++) {
     for (let x = 0; x < s.gridW; x++) {
-      const lock = !isUnlocked(s, x, y);
-      ctx.fillStyle = lock ? "#b7aa90" : (x + y) % 2 === 0 ? "#fff6df" : "#f0e2c0";
+      if (!isUnlocked(s, x, y)) continue;
+      ctx.fillStyle = (x + y) % 2 === 0 ? "#fff6df" : "#f0e2c0";
       rrect(ctx, gx + x * cell + 2, gy + y * cell + 2, cell - 4, cell - 4, 7);
       ctx.fill();
-      ctx.strokeStyle = lock ? "#9a8b6e" : "#d2b57a";
+      ctx.strokeStyle = "#d2b57a";
       ctx.lineWidth = 2;
       ctx.stroke();
-      if (lock) {
-        ctx.fillStyle = "#7a6b52";
-        ctx.font = "11px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("锁", gx + x * cell + cell / 2, gy + y * cell + cell / 2);
-      }
     }
   }
 
@@ -319,27 +680,37 @@ function drawBagModal(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     drawItemBody(ctx, it, gx, gy, cell, it.id === s.selectedId);
   }
 
-  if (s.phase === "place" && s.selectedOffer?.type === "equip" && s.hoverCell) {
-    const kind = s.selectedOffer.kind;
-    const merge = findMergeTarget(s, kind, 1, s.hoverCell.x, s.hoverCell.y, s.previewRot);
-    const ok = !!merge || canPlace(s, kind, s.hoverCell.x, s.hoverCell.y, s.previewRot);
-    ctx.globalAlpha = 0.6;
-    drawItemBody(ctx, { id: -1, kind, level: 1, x: s.hoverCell.x, y: s.hoverCell.y, rot: s.previewRot }, gx, gy, cell);
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = ok ? "#2d6a4f" : "#c1121f";
+  const paintGhost = (kind: Item["kind"], rot: boolean, level: number, exceptId: number | undefined, px: number, py: number) => {
+    const { w, h } = sizeOf(kind, rot);
+    const cellX = Math.round((px - gx) / cell);
+    const cellY = Math.round((py - gy) / cell);
+    const merge = findMergeTarget(s, kind, level, cellX, cellY, rot, exceptId);
+    const ok = !!merge || canPlace(s, kind, cellX, cellY, rot, exceptId);
+    ctx.strokeStyle = ok ? "rgba(45,106,79,0.9)" : "rgba(193,18,31,0.85)";
     ctx.lineWidth = 3;
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const cx = cellX + i;
+        const cy = cellY + j;
+        if (!isUnlocked(s, cx, cy)) continue;
+        ctx.strokeRect(gx + cx * cell + 3, gy + cy * cell + 3, cell - 6, cell - 6);
+      }
+    }
+    ctx.globalAlpha = 0.92;
+    drawItemBody(ctx, { id: -1, kind, level, x: 0, y: 0, rot, face: 0 }, px, py, cell, true);
+    ctx.globalAlpha = 1;
+  };
+
+  if (s.phase === "place" && s.selectedOffer?.type === "equip") {
+    const kind = s.selectedOffer.kind;
     const { w, h } = sizeOf(kind, s.previewRot);
-    ctx.strokeRect(gx + s.hoverCell.x * cell + 2, gy + s.hoverCell.y * cell + 2, w * cell - 4, h * cell - 4);
+    paintGhost(kind, s.previewRot, 1, undefined, s.pointer.x - (w * cell) / 2, s.pointer.y - (h * cell) / 2);
   }
 
-  if (s.drag && s.hoverCell) {
+  if (s.drag) {
     const it = s.items.find((x) => x.id === s.drag!.itemId);
     if (it) {
-      const nx = s.hoverCell.x - s.drag.ox;
-      const ny = s.hoverCell.y - s.drag.oy;
-      ctx.globalAlpha = 0.6;
-      drawItemBody(ctx, { ...it, x: nx, y: ny }, gx, gy, cell, true);
-      ctx.globalAlpha = 1;
+      paintGhost(it.kind, it.rot, it.level, it.id, s.pointer.x - s.drag.grabX, s.pointer.y - s.drag.grabY);
     }
   }
 
@@ -365,7 +736,7 @@ function drawBagModal(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
       ctx.fillText(offerTitle(o), box.x + 44, box.y + 12);
       ctx.fillStyle = "#7a6b52";
       ctx.font = "11px sans-serif";
-      ctx.fillText(offerSub(o), box.x + 10, box.y + 56);
+      wrapText(ctx, offerSub(o), box.x + 10, box.y + 54, box.w - 16);
     });
   }
 
@@ -386,6 +757,15 @@ function drawBagModal(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     ctx.fillText("取消", l.cancel.x + l.cancel.w / 2, l.cancel.y + l.cancel.h / 2);
   }
 
+  if ((s.phase === "prepare" || s.phase === "pick") && s.selectedId != null) {
+    ctx.fillStyle = "#3d5a80";
+    rrect(ctx, l.faceBtn.x, l.faceBtn.y, l.faceBtn.w, l.faceBtn.h, 10);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "13px sans-serif";
+    ctx.fillText("朝向", l.faceBtn.x + l.faceBtn.w / 2, l.faceBtn.y + l.faceBtn.h / 2);
+  }
+
   if (s.phase === "prepare") {
     ctx.fillStyle = "#2d6a4f";
     rrect(ctx, l.fight.x, l.fight.y, l.fight.w, l.fight.h, 10);
@@ -393,6 +773,15 @@ function drawBagModal(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     ctx.fillStyle = "#d8f3dc";
     ctx.font = "bold 16px sans-serif";
     ctx.fillText("开战", l.fight.x + l.fight.w / 2, l.fight.y + l.fight.h / 2);
+  }
+
+  if (s.phase === "pick" && !s.rerolled) {
+    ctx.fillStyle = s.watchingAd ? "#9a8b6e" : "#457b9d";
+    rrect(ctx, l.rerollBtn.x, l.rerollBtn.y, l.rerollBtn.w, l.rerollBtn.h, 10);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "13px sans-serif";
+    ctx.fillText(s.watchingAd ? "广告中…" : "换一批", l.rerollBtn.x + l.rerollBtn.w / 2, l.rerollBtn.y + l.rerollBtn.h / 2);
   }
 }
 
@@ -412,10 +801,10 @@ export function hitOffer(l: Layout, x: number, y: number) {
 
 export function hitCell(s: GameState, l: Layout, x: number, y: number) {
   const { gx, gy, cell } = gridOrigin(s, l);
-  const gw = s.gridW * cell;
-  const gh = s.gridH * cell;
-  if (x < gx || y < gy || x >= gx + gw || y >= gy + gh) return null;
-  return { x: Math.floor((x - gx) / cell), y: Math.floor((y - gy) / cell) };
+  const cx = Math.floor((x - gx) / cell);
+  const cy = Math.floor((y - gy) / cell);
+  if (!isUnlocked(s, cx, cy)) return null;
+  return { x: cx, y: cy };
 }
 
 export function hitBox(b: { x: number; y: number; w: number; h: number }, x: number, y: number) {
