@@ -59,6 +59,12 @@ export interface Layout {
   goalsBtn: { x: number; y: number; w: number; h: number };
   milestoneRows: { stage: number; x: number; y: number; w: number; h: number }[];
   achievementRows: { id: string; x: number; y: number; w: number; h: number }[];
+  confirmBtn: { x: number; y: number; w: number; h: number };
+  privacyBtn: { x: number; y: number; w: number; h: number };
+  shareBtn: { x: number; y: number; w: number; h: number };
+  loginPlatformBtn: { x: number; y: number; w: number; h: number };
+  customerBtn: { x: number; y: number; w: number; h: number };
+  updateBtn: { x: number; y: number; w: number; h: number };
 }
 
 const VW = 390;
@@ -120,6 +126,12 @@ export function computeLayout(cw: number, ch: number): Layout {
     ],
     milestoneRows: MILESTONES.slice(0, 5).map((stage, i) => ({ stage, x: 20, y: 130 + i * 58, w: 350, h: 50 })),
     achievementRows: ACHIEVEMENTS.map((a, i) => ({ id: a.id, x: 20, y: 430 + i * 50, w: 350, h: 44 })),
+    confirmBtn: { x: 55, y: 550, w: 280, h: 54 },
+    privacyBtn: { x: 55, y: 620, w: 280, h: 42 },
+    shareBtn: { x: 55, y: 380, w: 132, h: 44 },
+    loginPlatformBtn: { x: 203, y: 380, w: 132, h: 44 },
+    customerBtn: { x: 55, y: 438, w: 132, h: 44 },
+    updateBtn: { x: 203, y: 438, w: 132, h: 44 },
   };
 }
 
@@ -293,6 +305,11 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   ctx.clearRect(-40, -40, VW + 80, VH + 80);
   ctx.fillStyle = "#0b0d10";
   ctx.fillRect(0, 0, VW, VH);
+  if (s.phase === "age" || s.phase === "privacy") {
+    drawCompliance(ctx, s, l);
+    drawHint(ctx, s);
+    return;
+  }
   if (s.phase === "map" || s.phase === "clear") {
     drawMap(ctx, s, l);
     drawHint(ctx, s);
@@ -314,6 +331,37 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   if (s.phase === "dead") drawDead(ctx, s, l);
   if (s.tutorialStep !== "none") drawTutorial(ctx, s, l);
   drawHint(ctx, s);
+}
+
+function drawCompliance(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
+  ctx.fillStyle = "#10140f";
+  ctx.fillRect(0, 0, VW, VH);
+  ctx.fillStyle = "#e8edf2";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.font = "bold 26px sans-serif";
+  ctx.fillText(s.phase === "age" ? "适龄提示" : "隐私说明", VW / 2, 90);
+  ctx.fillStyle = "#b7c4b0";
+  ctx.font = "15px sans-serif";
+  const text = s.phase === "age"
+    ? ["本游戏为休闲策略小游戏", "包含卡通化射击与僵尸题材", "建议 12 岁以上用户体验", "请合理安排游戏时间"]
+    : ["游戏会保存关卡、金币、天赋和设置", "当前仅存储在本机或小游戏本地存储", "不会强制获取头像、手机号和通讯录", "详情请查看隐私政策"];
+  text.forEach((line, i) => ctx.fillText(line, VW / 2, 190 + i * 38));
+  ctx.fillStyle = "#2d6a4f";
+  rrect(ctx, l.confirmBtn.x, l.confirmBtn.y, l.confirmBtn.w, l.confirmBtn.h, 14);
+  ctx.fill();
+  ctx.fillStyle = "#d8f3dc";
+  ctx.font = "bold 18px sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.fillText(s.phase === "age" ? "我已了解" : "同意并继续", l.confirmBtn.x + l.confirmBtn.w / 2, l.confirmBtn.y + l.confirmBtn.h / 2);
+  if (s.phase === "privacy") {
+    ctx.fillStyle = "#1c241c";
+    rrect(ctx, l.privacyBtn.x, l.privacyBtn.y, l.privacyBtn.w, l.privacyBtn.h, 10);
+    ctx.fill();
+    ctx.fillStyle = "#b7c4b0";
+    ctx.font = "14px sans-serif";
+    ctx.fillText("查看隐私政策", l.privacyBtn.x + l.privacyBtn.w / 2, l.privacyBtn.y + l.privacyBtn.h / 2);
+  }
 }
 
 export function tutorialTarget(s: GameState, l: Layout) {
@@ -752,6 +800,19 @@ function drawSettings(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
   ctx.fillStyle = "#e8edf2";
   ctx.font = "bold 16px sans-serif";
   ctx.fillText(`本地事件 ${getTrackedEvents().length} 条（点击清空）`, l.analyticsClearBtn.x + l.analyticsClearBtn.w / 2, l.analyticsClearBtn.y + l.analyticsClearBtn.h / 2);
+
+  const op = (b: { x: number; y: number; w: number; h: number }, text: string) => {
+    ctx.fillStyle = "#1c241c";
+    rrect(ctx, b.x, b.y, b.w, b.h, 10);
+    ctx.fill();
+    ctx.fillStyle = "#e8edf2";
+    ctx.font = "14px sans-serif";
+    ctx.fillText(text, b.x + b.w / 2, b.y + b.h / 2);
+  };
+  op(l.shareBtn, "分享成绩");
+  op(l.loginPlatformBtn, "平台登录");
+  op(l.customerBtn, "联系客服");
+  op(l.updateBtn, "检查更新");
 }
 
 function drawDead(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {

@@ -14,6 +14,8 @@ import {
   markBest,
   setNowForTests,
   unlockStage,
+  confirmAge,
+  acceptPrivacy,
 } from "../src/meta";
 
 function date(y: number, m: number, d: number) {
@@ -102,7 +104,7 @@ describe("progress", () => {
     unlockStage(m, 4);
     expect(m.unlockedStage).toBe(4);
     markBest(m, 3);
-    expect(m.bestStage).toBe(4);
+    expect(m.bestStage).toBe(3);
   });
 
   it("sanitizes damaged saves", () => {
@@ -118,10 +120,10 @@ describe("progress", () => {
       leftAt: "bad",
     }));
     const m = loadMeta();
-    expect(m.version).toBe(1);
+    expect(m.version).toBe(2);
     expect(m.gold).toBe(0);
     expect(m.unlockedStage).toBe(1000);
-    expect(m.bestStage).toBe(1000);
+    expect(m.bestStage).toBe(999);
     expect(m.streak).toBe(7);
     expect(m.talents.hp).toBe(8);
     expect(m.talents.dmg).toBe(0);
@@ -129,5 +131,34 @@ describe("progress", () => {
     expect(m.seenMobs).toEqual(["walker"]);
     expect(m.seenGuns).toEqual(["pistol"]);
     expect(m.leftAt).toBe(0);
+  });
+
+  it("migrates legacy progress as highest cleared stage", () => {
+    saveRaw(JSON.stringify({ version: 1, unlockedStage: 5, bestStage: 5 }));
+    const m = loadMeta();
+    expect(m.unlockedStage).toBe(5);
+    expect(m.bestStage).toBe(4);
+  });
+
+  it("preserves a legacy clear of the final stage", () => {
+    saveRaw(JSON.stringify({ version: 1, unlockedStage: 1000, bestStage: 1000 }));
+    expect(loadMeta().bestStage).toBe(1000);
+  });
+
+  it("migrates old offline timestamps into pending gold", () => {
+    const claimedAt = new Date(2026, 3, 1, 11, 40).getTime();
+    saveRaw(JSON.stringify({ unlockedStage: 1, offlineClaimedAt: claimedAt }));
+    expect(loadMeta().pendingOfflineGold).toBe(40);
+  });
+
+  it("persists age and privacy consent", () => {
+    const m = loadMeta();
+    expect(m.ageConfirmed).toBe(false);
+    expect(m.privacyAccepted).toBe(false);
+    confirmAge(m);
+    acceptPrivacy(m);
+    const loaded = loadMeta();
+    expect(loaded.ageConfirmed).toBe(true);
+    expect(loaded.privacyAccepted).toBe(true);
   });
 });

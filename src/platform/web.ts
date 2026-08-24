@@ -11,6 +11,7 @@ export function createWebPlatform(): Platform {
   let canvas: HTMLCanvasElement | null = null;
   return {
     id: "web",
+    privacyPolicyUrl: import.meta.env.VITE_PRIVACY_POLICY_URL || null,
     getCanvas() {
       if (canvas) return canvas;
       if (!hasDom()) throw new Error("no canvas in node");
@@ -65,10 +66,44 @@ export function createWebPlatform(): Platform {
       });
       window.addEventListener("pagehide", cb);
     },
+    onError(cb) {
+      if (hasDom()) window.addEventListener("error", (event) => cb(event.error ?? event.message, { source: event.filename, line: event.lineno }));
+    },
+    onUnhandledRejection(cb) {
+      if (hasDom()) window.addEventListener("unhandledrejection", (event) => cb(event.reason, { type: "unhandledrejection" }));
+    },
     loadRaw: store.get,
     saveRaw: store.set,
     clearRaw: store.clear,
     watchRewarded: () => stubRewarded(),
+    async share(title, query) {
+      if (!hasDom()) return false;
+      const text = `${title}${query ? `?${query}` : ""}`;
+      try {
+        await navigator.clipboard?.writeText(text);
+      } catch {
+        /* ignore */
+      }
+      window.alert(`分享模拟：${text}`);
+      return true;
+    },
+    async openPrivacyPolicy() {
+      if (!hasDom() || !this.privacyPolicyUrl) return false;
+      return window.open(this.privacyPolicyUrl, "_blank", "noopener,noreferrer") !== null;
+    },
+    async login() {
+      return { ok: true, code: "web-demo", message: "网页模拟登录" };
+    },
+    async openCustomerService() {
+      if (hasDom()) window.alert("客服模拟：请在正式平台配置客服会话");
+      return true;
+    },
+    async checkForUpdate() {
+      return { hasUpdate: false, message: "网页开发模式暂无更新" };
+    },
+    reportError(error, context) {
+      console.error("[game-error]", error, context ?? {});
+    },
   };
 }
 

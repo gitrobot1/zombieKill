@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  beginDrag,
   createState,
   cycleFace,
+  dropDrag,
   enterStage,
   meta,
   selectBagItem,
   selectOffer,
+  scrapSelected,
   skipTutorial,
   tutorialAllowsOffer,
   tutorialAllowsPlace,
@@ -18,10 +21,14 @@ beforeEach(() => {
   clearRaw();
   meta.tutorialDone = false;
   meta.unlockedStage = 4;
+  meta.ageConfirmed = true;
+  meta.privacyAccepted = true;
 });
 
 afterEach(() => {
   meta.tutorialDone = false;
+  meta.ageConfirmed = false;
+  meta.privacyAccepted = false;
   clearRaw();
 });
 
@@ -77,5 +84,30 @@ describe("tutorial flow", () => {
     skipTutorial(s);
     expect(meta.tutorialDone).toBe(true);
     expect(tutorialStepForStage(1)).toBe("none");
+  });
+
+  it("tutorial starter cannot be converted into permanent gold", () => {
+    const s = createState();
+    enterStage(s, 4);
+    selectBagItem(s, s.items[0].id);
+    cycleFace(s);
+    const gold = meta.gold;
+    scrapSelected(s);
+    expect(meta.gold).toBe(gold);
+  });
+
+  it("tutorial flag survives merging into a normal item", () => {
+    const s = createState();
+    enterStage(s, 4);
+    const starter = s.items[0];
+    s.items.push({ id: 999, kind: "pistol", level: 1, x: 0, y: 0, rot: false, face: 0 });
+    beginDrag(s, starter.id, 10, 10, 0, 0, 10);
+    dropDrag(s, 0, 0, 0, 0, 10);
+    expect(s.items).toHaveLength(1);
+    expect(s.items[0].tutorial).toBe(true);
+    s.selectedId = s.items[0].id;
+    const gold = meta.gold;
+    scrapSelected(s);
+    expect(meta.gold).toBe(gold);
   });
 });

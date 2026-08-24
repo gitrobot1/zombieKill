@@ -52,7 +52,7 @@ export function stubRewarded(ms = getConfig().ads.fakeDelayMs) {
 export async function miniRewarded(host: MiniHost): Promise<boolean> {
   const id = (import.meta as ImportMeta & { env?: { VITE_AD_REWARD_ID?: string } }).env?.VITE_AD_REWARD_ID;
   const factory = host.createRewardedVideoAd;
-  if (!id || !factory) return stubRewarded();
+  if (!id || !factory) return false;
   return new Promise((resolve) => {
     try {
       const ad = factory({ adUnitId: id });
@@ -60,8 +60,10 @@ export async function miniRewarded(host: MiniHost): Promise<boolean> {
       const finish = (ok: boolean) => {
         if (done) return;
         done = true;
+        clearTimeout(timer);
         resolve(ok);
       };
+      const timer = setTimeout(() => finish(false), 120_000);
       ad.onClose((res) => finish(!!res?.isEnded));
       ad.onError(() => finish(false));
       ad.show().catch(() => ad.load().then(() => ad.show()).catch(() => finish(false)));

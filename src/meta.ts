@@ -17,7 +17,7 @@ export interface Quest {
 }
 
 export interface Meta {
-  version: 1;
+  version: 2;
   gold: number;
   unlockedStage: number;
   bestStage: number;
@@ -43,6 +43,8 @@ export interface Meta {
   totalKills: number;
   bossKills: number;
   highestMerge: number;
+  ageConfirmed: boolean;
+  privacyAccepted: boolean;
 }
 
 export const SHOP: { id: ShopId; name: string; desc: string }[] = [
@@ -115,10 +117,10 @@ function freshQuests(): Quest[] {
 }
 
 const empty = (): Meta => ({
-  version: 1,
+  version: 2,
   gold: 0,
   unlockedStage: 1,
-  bestStage: 1,
+  bestStage: 0,
   talents: { bag: 0, hp: 0, dmg: 0, rate: 0, heal: 0, merge: 0 },
   lastLoginDay: "",
   streak: 0,
@@ -143,11 +145,13 @@ const empty = (): Meta => ({
     kill100: { progress: 0, claimed: false },
     guns5: { progress: 3, claimed: false },
     boss5: { progress: 0, claimed: false },
-    stage100: { progress: 1, claimed: false },
+    stage100: { progress: 0, claimed: false },
   },
   totalKills: 0,
   bossKills: 0,
   highestMerge: 1,
+  ageConfirmed: false,
+  privacyAccepted: false,
 });
 
 const TALENT_MAX: Record<TalentId, number> = { bag: 6, hp: 8, dmg: 8, rate: 6, heal: 5, merge: 5 };
@@ -212,12 +216,21 @@ export function loadMeta(): Meta {
   try {
     const p = JSON.parse(raw) as Partial<Meta>;
     const unlockedStage = int(p.unlockedStage, 1, 1, 1000);
+    const version = int(p.version, 0);
+    const legacyBestStage = unlockedStage === 1000 && int(p.bestStage, 0) === 1000 ? 1000 : Math.max(0, unlockedStage - 1);
+    const bestStage = version >= 2 ? int(p.bestStage, 0, 0, 1000) : legacyBestStage;
+    const legacy = p as Partial<Meta> & { lastSeenAt?: number; offlineClaimedAt?: number };
+    const leftAt = version >= 1 ? int(p.leftAt, 0) : 0;
+    const legacyOfflineMs = Math.max(0, nowFn().getTime() - int(legacy.offlineClaimedAt, int(legacy.lastSeenAt, 0)));
+    const migratedOfflineGold = legacyOfflineMs >= OFFLINE_MIN_MS
+      ? Math.min(OFFLINE_CAP, Math.floor(legacyOfflineMs / 60000) * OFFLINE_PER_MIN)
+      : 0;
     return {
       ...base,
-      version: 1,
+      version: 2,
       gold: int(p.gold, 0),
       unlockedStage,
-      bestStage: Math.max(unlockedStage, int(p.bestStage, unlockedStage, 1, 1000)),
+      bestStage: Math.min(unlockedStage, bestStage),
       talents: cleanTalents(p.talents),
       lastLoginDay: typeof p.lastLoginDay === "string" ? p.lastLoginDay : "",
       streak: int(p.streak, 0, 0, 7),
@@ -231,8 +244,8 @@ export function loadMeta(): Meta {
       nextPotion: int(p.nextPotion, 0, 0, 99),
       seenMobs: cleanIds(p.seenMobs, MOB_IDS),
       seenGuns: cleanIds(p.seenGuns, GUN_IDS),
-      leftAt: int((p as Partial<Meta> & { lastSeenAt?: number }).leftAt ?? (p as { lastSeenAt?: number }).lastSeenAt, 0),
-      pendingOfflineGold: int(p.pendingOfflineGold, 0, 0, OFFLINE_CAP),
+      leftAt,
+      pendingOfflineGold: version >= 1 ? int(p.pendingOfflineGold, 0, 0, OFFLINE_CAP) : migratedOfflineGold,
       tutorialDone: p.tutorialDone === true,
       unlockedGuns: [...new Set(["pistol", "smg", "heal", ...cleanIds(p.unlockedGuns, GUN_IDS)])],
       claimedMilestones: Array.isArray(p.claimedMilestones) ? [...new Set(p.claimedMilestones.map((x) => int(x, 0, 0, 1000)).filter((x) => MILESTONES.includes(x)))] : [],
@@ -240,6 +253,8 @@ export function loadMeta(): Meta {
       totalKills: int(p.totalKills, 0),
       bossKills: int(p.bossKills, 0),
       highestMerge: int(p.highestMerge, 1, 1, 99),
+      ageConfirmed: p.ageConfirmed === true,
+      privacyAccepted: p.privacyAccepted === true,
     };
   } catch {
     return base;
@@ -401,7 +416,6 @@ export function addGold(m: Meta, n: number) {
 
 export function unlockStage(m: Meta, stage: number) {
   if (stage > m.unlockedStage) m.unlockedStage = stage;
-  if (stage > m.bestStage) m.bestStage = stage;
   saveMeta(m);
 }
 
@@ -524,5 +538,15 @@ export function finishTutorial(m: Meta) {
 
 export function resetTutorial(m: Meta) {
   m.tutorialDone = false;
+  saveMeta(m);
+}
+
+export function confirmAge(m: Meta) {
+  m.ageConfirmed = true;
+  saveMeta(m);
+}
+
+export function acceptPrivacy(m: Meta) {
+  m.privacyAccepted = true;
   saveMeta(m);
 }

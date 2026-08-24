@@ -18,7 +18,7 @@ npm run build:wx   # 输出 minigame-wx/game.js，用微信开发者工具打开
 npm run build:tt   # 输出 minigame-tt/game.js
 ```
 
-激励广告位：`VITE_AD_REWARD_ID=广告位ID npm run build:wx`。未设置则仍是假广告。
+激励广告位分别使用 `VITE_WX_AD_REWARD_ID` 和 `VITE_TT_AD_REWARD_ID`。小游戏未配置时奖励按失败处理，Web 仍使用模拟广告。
 
 ## 流程
 

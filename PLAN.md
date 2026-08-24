@@ -151,7 +151,7 @@
 - 网页：`npm run dev` / `npm run build`
 - 微信：`npm run build:wx` → `minigame-wx/game.js`，用微信开发者工具打开该目录
 - 抖音：`npm run build:tt` → `minigame-tt/game.js`
-- 广告位：设环境变量 `VITE_AD_REWARD_ID`，未设则仍走假广告
+- 广告位：微信设 `VITE_WX_AD_REWARD_ID`，抖音设 `VITE_TT_AD_REWARD_ID`；未设时小游戏奖励失败关闭
 - 未做：分享图、登录、隐私弹窗、appid 过审
 
 ## 稳定性修复（已做，真机与美术除外）

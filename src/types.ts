@@ -1,4 +1,4 @@
-export type Phase = "map" | "talents" | "quests" | "settings" | "shop" | "codex" | "goals" | "pick" | "place" | "prepare" | "battle" | "dead" | "clear";
+export type Phase = "age" | "privacy" | "map" | "talents" | "quests" | "settings" | "shop" | "codex" | "goals" | "pick" | "place" | "prepare" | "battle" | "dead" | "clear";
 
 export type ZombieKind =
   | "walker"
@@ -73,6 +73,7 @@ export interface Item {
   y: number;
   rot: boolean;
   face: 0 | 1 | 2;
+  tutorial?: boolean;
 }
 
 export interface Zombie {
@@ -140,6 +141,7 @@ export interface Drag {
 }
 
 export interface GameState {
+  runId: number;
   phase: Phase;
   stage: number;
   unlockedStage: number;

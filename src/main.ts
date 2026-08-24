@@ -4,6 +4,8 @@ import {
   cancelPlace,
   cycleFace,
   closeMenu,
+  continueAfterAge,
+  continueAfterPrivacy,
   createState,
   doubleSettle,
   dropDrag,
@@ -37,6 +39,9 @@ import { platform } from "./platform/index";
 import { computeLayout, draw, gridOrigin, hitBox, hitCell, hitOffer, screenToView, tutorialTarget } from "./render";
 import type { TouchPoint } from "./platform/types";
 
+platform.onError((error, context) => platform.reportError(error, context));
+platform.onUnhandledRejection((error, context) => platform.reportError(error, context));
+
 const canvas = platform.getCanvas();
 const rawCtx = canvas.getContext("2d");
 if (!rawCtx) throw new Error("no 2d");
@@ -44,6 +49,24 @@ const ctx = rawCtx;
 
 const state = createState();
 let layout = computeLayout(platform.getSize().width, platform.getSize().height);
+let settingsRequest = 0;
+
+function settingsResponse<T>(request: Promise<T>, message: (value: T) => string, duration = 1.6) {
+  const current = ++settingsRequest;
+  void request.then(
+    (value) => {
+      if (state.phase !== "settings" || current !== settingsRequest) return;
+      state.message = message(value);
+      state.messageT = duration;
+    },
+    (error) => {
+      platform.reportError(error, { type: "settings-request" });
+      if (state.phase !== "settings" || current !== settingsRequest) return;
+      state.message = "平台请求失败";
+      state.messageT = duration;
+    },
+  );
+}
 
 function resize() {
   const { width, height, dpr } = platform.getSize();
@@ -57,6 +80,20 @@ platform.onResize(resize);
 function onDown(e: TouchPoint) {
   const p = screenToView(layout, e.x, e.y);
   state.pointer = p;
+  if (state.phase === "age") {
+    if (hitBox(layout.confirmBtn, p.x, p.y)) continueAfterAge(state);
+    return;
+  }
+  if (state.phase === "privacy") {
+    if (hitBox(layout.confirmBtn, p.x, p.y)) continueAfterPrivacy(state);
+    if (hitBox(layout.privacyBtn, p.x, p.y)) {
+      void platform.openPrivacyPolicy().then((ok) => {
+        state.message = ok ? "已打开隐私政策" : "隐私政策尚未配置";
+        state.messageT = 2;
+      }).catch((error) => platform.reportError(error, { action: "privacy-policy" }));
+    }
+    return;
+  }
   if (state.tutorialStep !== "none") {
     if (hitBox(layout.tutorialSkipBtn, p.x, p.y)) {
       skipTutorial(state);
@@ -67,6 +104,7 @@ function onDown(e: TouchPoint) {
   }
   if (state.phase === "talents" || state.phase === "quests" || state.phase === "settings" || state.phase === "shop" || state.phase === "codex" || state.phase === "goals") {
     if (hitBox(layout.backBtn, p.x, p.y)) {
+      if (state.phase === "settings") settingsRequest++;
       closeMenu(state);
       return;
     }
@@ -103,18 +141,33 @@ function onDown(e: TouchPoint) {
       }
     }
     if (state.phase === "settings" && hitBox(layout.dmgToggle, p.x, p.y)) {
+      settingsRequest++;
       meta.showDmg = !meta.showDmg;
       saveMeta(meta);
     }
     if (state.phase === "settings" && hitBox(layout.tutorialResetBtn, p.x, p.y)) {
+      settingsRequest++;
       resetTutorial(meta);
       state.message = "下次从第 1 关重看教学";
       state.messageT = 1.8;
     }
     if (state.phase === "settings" && hitBox(layout.analyticsClearBtn, p.x, p.y)) {
+      settingsRequest++;
       clearTrackedEvents();
       state.message = "本地事件已清空";
       state.messageT = 1.6;
+    }
+    if (state.phase === "settings" && hitBox(layout.shareBtn, p.x, p.y)) {
+      settingsResponse(platform.share(`我已经打到第 ${meta.bestStage} 关`, `stage=${meta.bestStage}`), (ok) => ok ? "分享已发起" : "当前平台不支持分享");
+    }
+    if (state.phase === "settings" && hitBox(layout.loginPlatformBtn, p.x, p.y)) {
+      settingsResponse(platform.login(), (res) => res.ok ? "平台登录成功" : res.message ?? "登录失败");
+    }
+    if (state.phase === "settings" && hitBox(layout.customerBtn, p.x, p.y)) {
+      settingsResponse(platform.openCustomerService(), (ok) => ok ? "已打开客服" : "当前平台不支持客服");
+    }
+    if (state.phase === "settings" && hitBox(layout.updateBtn, p.x, p.y)) {
+      settingsResponse(platform.checkForUpdate(), (res) => res.hasUpdate ? "发现更新，平台将自动应用" : res.message ?? "已是最新版本", 1.8);
     }
     if (state.phase === "goals") {
       const milestone = layout.milestoneRows.find((r) => hitBox(r, p.x, p.y));
@@ -146,6 +199,7 @@ function onDown(e: TouchPoint) {
       return;
     }
     if (hitBox(layout.setBtn, p.x, p.y)) {
+      settingsRequest++;
       openSettings(state);
       return;
     }
@@ -280,8 +334,12 @@ platform.onKeyDown((key) => {
   if (key === "Escape") cancelPlace(state);
   if (key === "Backspace" || key === "Delete") scrapSelected(state);
 });
-platform.onHide(() => markHidden(meta));
-platform.onShow(() => resumeSession(meta));
+platform.onHide(() => {
+  if (meta.privacyAccepted) markHidden(meta);
+});
+platform.onShow(() => {
+  if (meta.privacyAccepted) resumeSession(meta);
+});
 
 let last = performance.now();
 function loop(now: number) {

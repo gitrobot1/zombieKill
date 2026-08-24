@@ -9,8 +9,11 @@
     "balance": "tsx scripts/balance-report.ts",
     "check": "tsc --noEmit && vitest run && npm run balance",
     "build": "tsc --noEmit && vitest run && vite build",
-    "build:wx": "npm run check && VITE_PLATFORM=wx vite build --config vite.minigame.config.ts",
-    "build:tt": "npm run check && VITE_PLATFORM=tt vite build --config vite.minigame.config.ts",
+    "build:wx": "npm run check && VITE_PLATFORM=wx vite build --config vite.minigame.config.ts && tsx scripts/verify-minigame.ts wx",
+    "build:tt": "npm run check && VITE_PLATFORM=tt vite build --config vite.minigame.config.ts && tsx scripts/verify-minigame.ts tt",
+    "verify:wx": "tsx scripts/verify-minigame.ts wx",
+    "verify:tt": "tsx scripts/verify-minigame.ts tt",
+    "release:check": "npm run check && tsx scripts/verify-minigame.ts wx --strict && tsx scripts/verify-minigame.ts tt --strict",
     "preview": "vite preview"
   },
   "devDependencies": {

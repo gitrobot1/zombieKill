@@ -10,7 +10,7 @@ import {
   setAchievementProgress,
   syncProgressUnlocks,
 } from "../src/meta";
-import { createState, meta, rollStateOffers } from "../src/game";
+import { createState, enterStage, meta, rollStateOffers } from "../src/game";
 
 beforeEach(() => {
   clearRaw();
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe("weapon unlocks", () => {
-  it("unlocks weapons by best stage", () => {
+  it("unlocks weapons by highest cleared stage", () => {
     const m = loadMeta();
     m.bestStage = 5;
     syncProgressUnlocks(m);
@@ -33,6 +33,18 @@ describe("weapon unlocks", () => {
     m.bestStage = 60;
     syncProgressUnlocks(m);
     expect(m.unlockedGuns).toEqual(expect.arrayContaining(["shotgun", "frost", "rifle", "bomb", "laser"]));
+  });
+
+  it("does not unlock a clear reward from entering the stage", () => {
+    const s = createState();
+    s.phase = "map";
+    s.unlockedStage = 5;
+    meta.unlockedStage = 5;
+    meta.bestStage = 4;
+    enterStage(s, 5);
+    expect(meta.bestStage).toBe(4);
+    expect(meta.unlockedGuns).not.toContain("shotgun");
+    expect(milestoneAvailable(meta, 5)).toBe(false);
   });
 
   it("offer pool excludes locked weapons", () => {

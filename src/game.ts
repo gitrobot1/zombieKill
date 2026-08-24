@@ -11,7 +11,6 @@ import {
   levelMul,
   pickZombieKind,
   rollOffers,
-  sizeOf,
   stageOf,
   threatOf,
   vsMul,
@@ -27,7 +26,18 @@ import { clearGold, killGold, scrapGold } from "./economy";
 import { getConfig } from "./config";
 import { activeRecipes, buildTags, hasRecipe, itemHasRecipe, itemRecipes } from "./recipes";
 import {
+  canFitKind,
+  canPlace,
+  cellsOf,
+  findMergeTarget,
+  freeCellCount,
+  neighborBonus,
+} from "./game/bag";
+import { SpatialHash } from "./game/spatial";
+export { canFitKind, canFitOffer, canPlace, cellsOf, findMergeTarget, freeCellCount, isUnlocked, neighborBonus } from "./game/bag";
+import {
   addGold,
+  acceptPrivacy,
   bumpAchievement,
   bumpQuest,
   consumeTicket,
@@ -56,44 +66,18 @@ import {
 import type { Bullet, EquipKind, GameState, Item, Offer, TutorialStep, Zombie } from "./types";
 
 export const meta: Meta = loadMeta();
-track("game_open", { platform: "runtime", bestStage: meta.bestStage });
 
 let nextId = 1;
 const nid = () => nextId++;
+let nextRunId = 1;
 
 export const ARENA = { w: 720, h: 420 };
 export const PLAYER = { x: 360, y: 372, r: 16 };
+export const MAX_ACTIVE_ZOMBIES = 120;
+export const MAX_BULLETS = 500;
+export const MAX_PARTICLES = 450;
 
-export function cellsOf(it: Pick<Item, "kind" | "x" | "y" | "rot">) {
-  const { w, h } = sizeOf(it.kind, it.rot);
-  const cells: { x: number; y: number }[] = [];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) cells.push({ x: it.x + x, y: it.y + y });
-  return cells;
-}
-
-function occupied(s: GameState, exceptId?: number) {
-  const set = new Set<string>();
-  for (const it of s.items) {
-    if (it.id === exceptId) continue;
-    for (const c of cellsOf(it)) set.add(`${c.x},${c.y}`);
-  }
-  return set;
-}
-
-export function isUnlocked(s: GameState, x: number, y: number) {
-  return y * s.gridW + x < s.unlocked;
-}
-
-export function canPlace(s: GameState, kind: EquipKind, x: number, y: number, rot: boolean, exceptId?: number) {
-  const { w, h } = sizeOf(kind, rot);
-  if (x < 0 || y < 0 || x + w > s.gridW || y + h > s.gridH) return false;
-  const occ = occupied(s, exceptId);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    if (!isUnlocked(s, x + i, y + j)) return false;
-    if (occ.has(`${x + i},${y + j}`)) return false;
-  }
-  return true;
-}
+const zombieGrid = new SpatialHash<Zombie>(64);
 
 export function canBulletHit(b: Bullet, zombieId: number) {
   return !b.hitIds?.includes(zombieId);
@@ -110,23 +94,6 @@ export function applyPlayerDamage(s: GameState, raw: number) {
   s.playerHp -= damage - absorbed;
 }
 
-export function findMergeTarget(
-  s: GameState,
-  kind: EquipKind,
-  level: number,
-  x: number,
-  y: number,
-  rot: boolean,
-  exceptId?: number,
-) {
-  const cover = new Set(cellsOf({ kind, x, y, rot }).map((c) => `${c.x},${c.y}`));
-  return s.items.find((it) => {
-    if (it.id === exceptId) return false;
-    if (it.kind !== kind || it.level !== level) return false;
-    return cellsOf(it).some((c) => cover.has(`${c.x},${c.y}`));
-  }) ?? null;
-}
-
 function applyGrid(s: GameState) {
   const g = gridSizeForCells(s.unlocked);
   s.gridW = g.w;
@@ -140,7 +107,8 @@ function say(s: GameState, text: string, t = 2) {
 
 export function createState(): GameState {
   const s: GameState = {
-    phase: "map",
+    runId: nextRunId++,
+    phase: !meta.ageConfirmed ? "age" : !meta.privacyAccepted ? "privacy" : "map",
     stage: 1,
     unlockedStage: Math.max(1, meta.unlockedStage),
     wave: 1,
@@ -190,15 +158,31 @@ export function createState(): GameState {
     offerHistory: [],
     noMergeRounds: 0,
   };
-  ensureDaily(meta);
-  syncProgressUnlocks(meta);
-  resumeSession(meta);
+  if (meta.privacyAccepted) initializeSession();
   applyGrid(s);
   return s;
 }
 
 export function restart(s: GameState) {
   Object.assign(s, createState());
+}
+
+export function continueAfterAge(s: GameState) {
+  meta.ageConfirmed = true;
+  s.phase = meta.privacyAccepted ? "map" : "privacy";
+}
+
+export function continueAfterPrivacy(s: GameState) {
+  acceptPrivacy(meta);
+  initializeSession();
+  s.phase = "map";
+}
+
+function initializeSession() {
+  ensureDaily(meta);
+  syncProgressUnlocks(meta);
+  resumeSession(meta);
+  track("game_open", { platform: "runtime", bestStage: meta.bestStage });
 }
 
 export function openTalents(s: GameState) {
@@ -262,6 +246,7 @@ export function enterStage(s: GameState, stageId: number) {
     return;
   }
   const st = stageOf(stageId);
+  s.runId = nextRunId++;
   s.stage = stageId;
   s.wave = 1;
   s.maxWave = st.waves;
@@ -296,8 +281,6 @@ export function enterStage(s: GameState, stageId: number) {
   s.tutorialStep = tutorialStepForStage(stageId);
   s.offerHistory = [];
   s.noMergeRounds = 0;
-  markBest(meta, stageId);
-  syncProgressUnlocks(meta);
   setupTutorialStage(s, stageId);
   if (s.offers.length === 0) s.offers = rollStateOffers(s, true);
   s.phase = stageId === 4 && !meta.tutorialDone ? "prepare" : "pick";
@@ -326,7 +309,7 @@ function setupTutorialStage(s: GameState, stageId: number) {
     ];
   }
   if (stageId === 2) {
-    s.items.push({ id: nid(), kind: "pistol", level: 1, x: 1, y: 1, rot: false, face: 0 });
+    s.items.push({ id: nid(), kind: "pistol", level: 1, x: 1, y: 1, rot: false, face: 0, tutorial: true });
     s.offers = [
       { type: "equip", kind: "pistol" },
       { type: "equip", kind: "shotgun" },
@@ -341,38 +324,10 @@ function setupTutorialStage(s: GameState, stageId: number) {
     ];
   }
   if (stageId === 4) {
-    s.items.push({ id: nid(), kind: "pistol", level: 1, x: 1, y: 1, rot: false, face: 0 });
+    s.items.push({ id: nid(), kind: "pistol", level: 1, x: 1, y: 1, rot: false, face: 0, tutorial: true });
     s.selectedId = null;
     s.offers = rollStateOffers(s, true);
   }
-}
-
-export function freeCellCount(s: GameState) {
-  const used = new Set<string>();
-  for (const it of s.items) for (const c of cellsOf(it)) used.add(`${c.x},${c.y}`);
-  let free = 0;
-  for (let y = 0; y < s.gridH; y++) {
-    for (let x = 0; x < s.gridW; x++) {
-      if (isUnlocked(s, x, y) && !used.has(`${x},${y}`)) free += 1;
-    }
-  }
-  return free;
-}
-
-export function canFitKind(s: GameState, kind: EquipKind) {
-  if (s.items.some((it) => it.kind === kind && it.level === 1)) return true;
-  for (const rot of [false, true]) {
-    for (let y = 0; y < s.gridH; y++) {
-      for (let x = 0; x < s.gridW; x++) {
-        if (canPlace(s, kind, x, y, rot)) return true;
-      }
-    }
-  }
-  return false;
-}
-
-export function canFitOffer(s: GameState, offer: Offer) {
-  return offer.type !== "equip" || canFitKind(s, offer.kind);
 }
 
 export function rollStateOffers(s: GameState, first = false, rng?: () => number) {
@@ -588,6 +543,7 @@ export function dropDrag(s: GameState, px: number, py: number, gx: number, gy: n
   const ny = Math.round((py - drag.grabY - gy) / cell);
   const merge = findMergeTarget(s, it.kind, it.level, nx, ny, it.rot, it.id);
   if (merge) {
+    merge.tutorial = merge.tutorial || it.tutorial;
     bumpMerge(merge);
     bumpQuest(meta, "merges");
     s.items = s.items.filter((x) => x.id !== it.id);
@@ -602,18 +558,6 @@ export function dropDrag(s: GameState, px: number, py: number, gx: number, gy: n
   } else {
     say(s, "放不下", 1);
   }
-}
-
-export function neighborBonus(s: GameState, it: Item) {
-  const mine = new Set(cellsOf(it).map((c) => `${c.x},${c.y}`));
-  let n = 0;
-  for (const o of s.items) {
-    if (o.id === it.id || o.kind !== it.kind) continue;
-    if (cellsOf(o).some((c) =>
-      mine.has(`${c.x + 1},${c.y}`) || mine.has(`${c.x - 1},${c.y}`) || mine.has(`${c.x},${c.y + 1}`) || mine.has(`${c.x},${c.y - 1}`),
-    )) n += 1;
-  }
-  return 1 + Math.min(3, n) * 0.1;
 }
 
 export function activeRecipeIds(s: GameState) {
@@ -645,10 +589,10 @@ export function scrapSelected(s: GameState) {
   s.items = s.items.filter((x) => x.id !== s.selectedId);
   s.selectedId = null;
   if (it) {
-    const g = scrapGold(it.level);
-    addGold(meta, g);
+    const g = it.tutorial ? 0 : scrapGold(it.level);
+    if (g > 0) addGold(meta, g);
     track("equipment_scrap", { kind: it.kind, level: it.level, gold: g });
-    say(s, `拆掉，+${g} 金`);
+    say(s, g > 0 ? `拆掉，+${g} 金` : "教学装备已拆掉");
   } else say(s, "已拆掉");
 }
 
@@ -709,6 +653,7 @@ export function selectBagItem(s: GameState, itemId: number | null) {
 }
 
 function spawnZombie(s: GameState) {
+  if (s.zombies.length >= MAX_ACTIVE_ZOMBIES) return false;
   const bossWave = s.wave >= s.maxWave && stageOf(s.stage).roster.includes("boss");
   const kind = pickZombieKind(s.stage, s.wave, bossWave && s.spawned === 0);
   const hp = zombieHp(s.stage, s.wave, kind);
@@ -732,6 +677,13 @@ function spawnZombie(s: GameState) {
   };
   s.zombies.push(z);
   seeMob(meta, kind);
+  return true;
+}
+
+function addBullet(s: GameState, bullet: Bullet) {
+  if (s.bullets.length >= MAX_BULLETS) return false;
+  s.bullets.push(bullet);
+  return true;
 }
 
 function pickTarget(s: GameState, range: number, gun: EquipKind) {
@@ -774,7 +726,7 @@ function fireWeapons(s: GameState, dt: number) {
     const base = Math.atan2(target.y - PLAYER.y, target.x - PLAYER.x);
     for (let i = 0; i < shots; i++) {
       const ang = base + (Math.random() - 0.5) * def.spread * 2;
-      s.bullets.push({
+      if (!addBullet(s, {
         x: PLAYER.x,
         y: PLAYER.y,
         vx: Math.cos(ang) * def.bulletSpeed,
@@ -790,7 +742,7 @@ function fireWeapons(s: GameState, dt: number) {
         freeze: it.kind === "frost" ? 0.55 : 0,
         knock: s.buffs.knock,
         hitIds: [],
-      });
+      })) break;
     }
   }
 }
@@ -851,9 +803,12 @@ function hitZombie(s: GameState, z: Zombie, b: Bullet) {
   if (b.slow) z.slowT = Math.max(z.slowT, 1.1);
   if (b.freeze) z.freezeT = Math.max(z.freezeT, b.freeze);
   if (b.knock) {
+    const oldX = z.x;
+    const oldY = z.y;
     const d = Math.hypot(z.x - PLAYER.x, z.y - PLAYER.y) || 1;
     z.x += ((z.x - PLAYER.x) / d) * b.knock;
     z.y += ((z.y - PLAYER.y) / d) * b.knock;
+    zombieGrid.update(z, oldX, oldY);
   }
   if (b.burn) {
     z.burnT = Math.max(z.burnT, 1.4);
@@ -871,7 +826,8 @@ function hitZombie(s: GameState, z: Zombie, b: Bullet) {
 }
 
 function burst(s: GameState, x: number, y: number, color: string, n = 8) {
-  for (let i = 0; i < n; i++) {
+  const room = Math.max(0, MAX_PARTICLES - s.particles.length);
+  for (let i = 0; i < Math.min(n, room); i++) {
     const a = Math.random() * Math.PI * 2;
     const sp = 40 + Math.random() * 120;
     s.particles.push({
@@ -892,6 +848,7 @@ function processClear(s: GameState) {
   s.clearProcessed = true;
   bumpQuest(meta, "clear");
   bumpAchievement(meta, "firstClear");
+  markBest(meta, s.stage);
   unlockStage(meta, Math.min(MAX_STAGE, s.stage + 1));
   syncProgressUnlocks(meta);
   s.unlockedStage = meta.unlockedStage;
@@ -930,8 +887,10 @@ export async function rerollOffers(s: GameState) {
     return;
   }
   if (!canUseAd(s.ad, "reroll", s.wave) || !beginAd(s.ad, "reroll")) return;
+  const request = adRequest(s);
   const ok = await watchRewarded("reroll");
-  endAd(s.ad, "reroll", ok, s.wave);
+  endAd(request.policy, "reroll", ok, request.wave);
+  if (!sameAdRequest(s, request, "pick")) return;
   if (!ok) {
     say(s, "广告没看完");
     return;
@@ -948,8 +907,11 @@ export async function doubleSettle(s: GameState) {
     s.ad.busy = null;
     return;
   }
+  const phase = s.phase;
+  const request = adRequest(s);
   const ok = await watchRewarded("double");
-  endAd(s.ad, "double", ok, s.wave);
+  endAd(request.policy, "double", ok, request.wave);
+  if (!sameAdRequest(s, request, phase)) return;
   if (!ok) {
     say(s, "广告没看完");
     return;
@@ -989,8 +951,10 @@ export function giveUp(s: GameState) {
 export async function revive(s: GameState) {
   if (s.phase !== "dead" || s.runEnded || s.settled) return;
   if (!canUseAd(s.ad, "revive", s.wave) || !beginAd(s.ad, "revive")) return;
+  const request = adRequest(s);
   const ok = await watchRewarded("revive");
-  endAd(s.ad, "revive", ok, s.wave);
+  endAd(request.policy, "revive", ok, request.wave);
+  if (!sameAdRequest(s, request, "dead")) return;
   if (!ok) {
     say(s, "广告没看完");
     return;
@@ -1004,8 +968,10 @@ export async function revive(s: GameState) {
 export async function skipWave(s: GameState) {
   if (s.phase !== "battle" || s.stage < getConfig().ads.allowSkipWaveFromStage) return;
   if (!canUseAd(s.ad, "skip", s.wave) || !beginAd(s.ad, "skip")) return;
+  const request = adRequest(s);
   const ok = await watchRewarded("skip");
-  endAd(s.ad, "skip", ok, s.wave);
+  endAd(request.policy, "skip", ok, request.wave);
+  if (!sameAdRequest(s, request, "battle")) return;
   if (!ok) {
     say(s, "广告没看完");
     return;
@@ -1016,6 +982,14 @@ export async function skipWave(s: GameState) {
   s.waveClearTimer = 1;
   track("wave_skip", { stage: s.stage, wave: s.wave });
   say(s, "已跳过本波");
+}
+
+function adRequest(s: GameState) {
+  return { policy: s.ad, runId: s.runId, stage: s.stage, wave: s.wave };
+}
+
+function sameAdRequest(s: GameState, request: ReturnType<typeof adRequest>, phase: GameState["phase"]) {
+  return s.ad === request.policy && s.runId === request.runId && s.stage === request.stage && s.wave === request.wave && s.phase === phase;
 }
 
 export function update(s: GameState, dt: number) {
@@ -1047,13 +1021,18 @@ export function update(s: GameState, dt: number) {
   if (s.spawned < s.toSpawn) {
     s.spawnTimer -= dt;
     if (s.spawnTimer <= 0) {
-      spawnZombie(s);
-      s.spawned += 1;
-      s.spawnTimer = Math.max(0.16, 0.62 - s.wave * 0.035);
+      if (spawnZombie(s)) {
+        s.spawned += 1;
+        s.spawnTimer = Math.max(0.16, 0.62 - s.wave * 0.035);
+      } else {
+        s.spawnTimer = 0.1;
+      }
     }
   }
 
   fireWeapons(s, dt);
+
+  zombieGrid.rebuild(s.zombies.filter((z) => z.hp > 0));
 
   for (const b of s.bullets) {
     b.x += b.vx * dt;
@@ -1067,7 +1046,8 @@ export function update(s: GameState, dt: number) {
       }
       continue;
     }
-    for (const z of s.zombies) {
+    const candidates = zombieGrid.query(b.x, b.y, 32);
+    for (const z of candidates) {
       if (z.hp <= 0) continue;
       if (!canBulletHit(b, z.id)) continue;
       if (Math.hypot(b.x - z.x, b.y - z.y) < z.radius + 3) {
@@ -1117,7 +1097,7 @@ export function update(s: GameState, dt: number) {
       z.spitCd -= dt;
       if (z.spitCd <= 0 && d < 260) {
         z.spitCd = 1.8;
-        s.bullets.push({
+        addBullet(s, {
           x: z.x,
           y: z.y,
           vx: (dx / d) * 180,
@@ -1144,11 +1124,13 @@ export function update(s: GameState, dt: number) {
       }
     }
   }
+  let activeZombies = s.zombies.reduce((count, z) => count + Number(z.hp > 0), 0);
   for (const z of s.zombies) {
     if (z.hp <= 0) {
       creditKill(s, z);
       if (z.kind === "splitter") {
         for (let i = 0; i < 2; i++) {
+          if (activeZombies >= MAX_ACTIVE_ZOMBIES) break;
           const hp = Math.max(6, z.maxHp * 0.28);
           s.zombies.push({
             id: nid(),
@@ -1168,6 +1150,7 @@ export function update(s: GameState, dt: number) {
             dashT: 0,
             plate: 0,
           });
+          activeZombies += 1;
         }
       }
       if (z.kind !== "bomber") burst(s, z.x, z.y, "#9b2226", 14);
