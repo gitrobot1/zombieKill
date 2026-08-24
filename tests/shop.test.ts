@@ -6,7 +6,9 @@ import {
   claimOffline,
   consumeTicket,
   loadMeta,
+  markHidden,
   offlineGold,
+  resumeSession,
   seeGun,
   seeMob,
   setNowForTests,
@@ -59,14 +61,29 @@ describe("codex and offline", () => {
 
   it("offline gold after 5 minutes capped", () => {
     const m = loadMeta();
-    m.offlineClaimedAt = new Date(2026, 3, 1, 12, 0, 0).getTime();
+    markHidden(m);
     setNowForTests(() => new Date(2026, 3, 1, 12, 3, 0));
+    resumeSession(m);
     expect(offlineGold(m)).toBe(0);
+    setNowForTests(() => new Date(2026, 3, 1, 12, 0, 0));
+    markHidden(m);
     setNowForTests(() => new Date(2026, 3, 1, 12, 10, 0));
+    resumeSession(m);
     expect(offlineGold(m)).toBe(20);
+    claimOffline(m);
+    setNowForTests(() => new Date(2026, 3, 1, 12, 0, 0));
+    markHidden(m);
     setNowForTests(() => new Date(2026, 3, 1, 16, 0, 0));
+    resumeSession(m);
     expect(offlineGold(m)).toBe(240);
     expect(claimOffline(m)).toBeNull();
     expect(claimOffline(m)).toBe("还没攒够");
+  });
+
+  it("online time does not create offline gold", () => {
+    const m = loadMeta();
+    setNowForTests(() => new Date(2026, 3, 1, 14, 0, 0));
+    resumeSession(m);
+    expect(offlineGold(m)).toBe(0);
   });
 });

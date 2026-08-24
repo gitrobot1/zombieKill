@@ -52,6 +52,19 @@ export function createWebPlatform(): Platform {
     onKeyDown(cb) {
       if (hasDom()) window.addEventListener("keydown", (e) => cb(e.key));
     },
+    onShow(cb) {
+      if (!hasDom()) return;
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") cb();
+      });
+    },
+    onHide(cb) {
+      if (!hasDom()) return;
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") cb();
+      });
+      window.addEventListener("pagehide", cb);
+    },
     loadRaw: store.get,
     saveRaw: store.set,
     clearRaw: store.clear,

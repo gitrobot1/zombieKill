@@ -1,14 +1,22 @@
 import { DEFS, MAX_STAGE, ZOMBIE_STYLE, offerSub, offerTitle, sizeOf, stageOf, unlockNote } from "./data";
 import { talentCost } from "./economy";
-import { ARENA, PLAYER, canPlace, findMergeTarget, isUnlocked, meta } from "./game";
+import { getTrackedEvents } from "./analytics";
+import { getConfig } from "./config";
+import { ARENA, PLAYER, canPlace, currentBuildTags, findMergeTarget, isUnlocked, meta, selectedItemDetail, settlementValue } from "./game";
 import {
   SHOP,
   TALENTS,
+  ACHIEVEMENTS,
+  MILESTONES,
+  WEAPON_UNLOCKS,
   allQuestsDone,
   canClaimBonus,
   canClaimLogin,
   loginRewardAmount,
   offlineGold,
+  milestoneAvailable,
+  milestoneReward,
+  shopCost,
 } from "./meta";
 import type { EquipKind, ZombieKind } from "./types";
 import type { GameState, Item } from "./types";
@@ -34,15 +42,23 @@ export interface Layout {
   giveUpBtn: { x: number; y: number; w: number; h: number };
   rerollBtn: { x: number; y: number; w: number; h: number };
   doubleBtn: { x: number; y: number; w: number; h: number };
+  clearDoubleBtn: { x: number; y: number; w: number; h: number };
   talentRows: { id: string; x: number; y: number; w: number; h: number }[];
   questRows: { i: number; x: number; y: number; w: number; h: number }[];
   bonusBtn: { x: number; y: number; w: number; h: number };
   dmgToggle: { x: number; y: number; w: number; h: number };
+  tutorialResetBtn: { x: number; y: number; w: number; h: number };
+  analyticsClearBtn: { x: number; y: number; w: number; h: number };
   faceBtn: { x: number; y: number; w: number; h: number };
+  skipWaveBtn: { x: number; y: number; w: number; h: number };
+  tutorialSkipBtn: { x: number; y: number; w: number; h: number };
   shopBtn: { x: number; y: number; w: number; h: number };
   codexBtn: { x: number; y: number; w: number; h: number };
   offlineBtn: { x: number; y: number; w: number; h: number };
   shopRows: { id: string; x: number; y: number; w: number; h: number }[];
+  goalsBtn: { x: number; y: number; w: number; h: number };
+  milestoneRows: { stage: number; x: number; y: number; w: number; h: number }[];
+  achievementRows: { id: string; x: number; y: number; w: number; h: number }[];
 }
 
 const VW = 390;
@@ -83,19 +99,27 @@ export function computeLayout(cw: number, ch: number): Layout {
     giveUpBtn: { x: 55, y: 508, w: 280, h: 42 },
     rerollBtn: { x: 210, y: 728, w: 164, h: 40 },
     doubleBtn: { x: 55, y: 454, w: 280, h: 44 },
+    clearDoubleBtn: { x: 55, y: 610, w: 280, h: 44 },
     talentRows: TALENTS.map((t, i) => ({ id: t.id, x: 24, y: 168 + i * 86, w: 342, h: 78 })),
     questRows: [0, 1, 2].map((i) => ({ i, x: 24, y: 168 + i * 90, w: 342, h: 80 })),
     bonusBtn: { x: 55, y: 450, w: 280, h: 44 },
     dmgToggle: { x: 55, y: 180, w: 280, h: 52 },
+    tutorialResetBtn: { x: 55, y: 246, w: 280, h: 52 },
+    analyticsClearBtn: { x: 55, y: 312, w: 280, h: 52 },
     faceBtn: { x: 110, y: 728, w: 86, h: 40 },
+    skipWaveBtn: { x: 250, y: 112, w: 120, h: 36 },
+    tutorialSkipBtn: { x: 292, y: 72, w: 76, h: 32 },
     shopBtn: { x: 55, y: 498, w: 132, h: 40 },
     codexBtn: { x: 203, y: 498, w: 132, h: 40 },
     offlineBtn: { x: 55, y: 550, w: 280, h: 40 },
+    goalsBtn: { x: 55, y: 602, w: 280, h: 40 },
     shopRows: [
       { id: "reroll", x: 24, y: 168, w: 342, h: 88 },
       { id: "bag", x: 24, y: 266, w: 342, h: 88 },
       { id: "potion", x: 24, y: 364, w: 342, h: 88 },
     ],
+    milestoneRows: MILESTONES.slice(0, 5).map((stage, i) => ({ stage, x: 20, y: 130 + i * 58, w: 350, h: 50 })),
+    achievementRows: ACHIEVEMENTS.map((a, i) => ({ id: a.id, x: 20, y: 430 + i * 50, w: 350, h: 44 })),
   };
 }
 
@@ -274,12 +298,13 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     drawHint(ctx, s);
     return;
   }
-  if (s.phase === "talents" || s.phase === "quests" || s.phase === "settings" || s.phase === "shop" || s.phase === "codex") {
+  if (s.phase === "talents" || s.phase === "quests" || s.phase === "settings" || s.phase === "shop" || s.phase === "codex" || s.phase === "goals") {
     if (s.phase === "talents") drawTalents(ctx, s, l);
     if (s.phase === "quests") drawQuests(ctx, s, l);
     if (s.phase === "settings") drawSettings(ctx, s, l);
     if (s.phase === "shop") drawShop(ctx, s, l);
     if (s.phase === "codex") drawCodex(ctx, s, l);
+    if (s.phase === "goals") drawGoals(ctx, s, l);
     drawHint(ctx, s);
     return;
   }
@@ -287,7 +312,56 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   drawArena(ctx, s, l);
   if (isBagOpen(s)) drawBagModal(ctx, s, l);
   if (s.phase === "dead") drawDead(ctx, s, l);
+  if (s.tutorialStep !== "none") drawTutorial(ctx, s, l);
   drawHint(ctx, s);
+}
+
+export function tutorialTarget(s: GameState, l: Layout) {
+  if (s.tutorialStep === "pickPistol" || s.tutorialStep === "pickMergePistol") {
+    const i = s.offers.findIndex((o) => o.type === "equip" && o.kind === "pistol");
+    return i >= 0 ? l.offers[i] : null;
+  }
+  if (s.tutorialStep === "pickExpand") {
+    const i = s.offers.findIndex((o) => o.type === "expand");
+    return i >= 0 ? l.offers[i] : null;
+  }
+  if (s.tutorialStep === "placePistol" || s.tutorialStep === "placeMergePistol") {
+    const { gx, gy, cell } = gridOrigin(s, l);
+    return { x: gx + cell, y: gy + cell, w: cell, h: cell };
+  }
+  if (s.tutorialStep === "startBattle") return l.fight;
+  if (s.tutorialStep === "selectFacingGun") {
+    const it = s.items[0];
+    if (!it) return null;
+    const { gx, gy, cell } = gridOrigin(s, l);
+    const size = sizeOf(it.kind, it.rot);
+    return { x: gx + it.x * cell, y: gy + it.y * cell, w: size.w * cell, h: size.h * cell };
+  }
+  if (s.tutorialStep === "changeFacing") return l.faceBtn;
+  return null;
+}
+
+function drawTutorial(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
+  const t = tutorialTarget(s, l);
+  if (t) {
+    ctx.fillStyle = "rgba(0,0,0,0.62)";
+    ctx.fillRect(0, 0, VW, Math.max(0, t.y));
+    ctx.fillRect(0, t.y + t.h, VW, Math.max(0, VH - t.y - t.h));
+    ctx.fillRect(0, t.y, Math.max(0, t.x), t.h);
+    ctx.fillRect(t.x + t.w, t.y, Math.max(0, VW - t.x - t.w), t.h);
+    ctx.strokeStyle = "#ffe066";
+    ctx.lineWidth = 4;
+    rrect(ctx, t.x - 4, t.y - 4, t.w + 8, t.h + 8, 10);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#8a6d3b";
+  rrect(ctx, l.tutorialSkipBtn.x, l.tutorialSkipBtn.y, l.tutorialSkipBtn.w, l.tutorialSkipBtn.h, 8);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e7";
+  ctx.font = "12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("跳过教学", l.tutorialSkipBtn.x + l.tutorialSkipBtn.w / 2, l.tutorialSkipBtn.y + l.tutorialSkipBtn.h / 2);
 }
 
 function drawMap(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
@@ -313,6 +387,14 @@ function drawMap(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   ctx.font = "13px sans-serif";
   const note = unlockNote(s.phase === "clear" ? Math.min(s.stage + 1, MAX_STAGE) : cur);
   ctx.fillText(s.phase === "clear" ? `+${s.runGold} 金  ·  继续下一关` : note || `${st.waves} 波`, VW / 2, 202);
+  if (s.phase === "clear") {
+    const tags = currentBuildTags(s);
+    if (tags.length) {
+      ctx.fillStyle = "#90e0ef";
+      ctx.font = "13px sans-serif";
+      ctx.fillText(`本局流派：${tags.join(" · ")}`, VW / 2, 230);
+    }
+  }
 
   ctx.fillStyle = "#2d6a4f";
   rrect(ctx, l.playBtn.x, l.playBtn.y, l.playBtn.w, l.playBtn.h, 14);
@@ -339,6 +421,7 @@ function drawMap(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   small(l.loginBtn, canClaimLogin(meta) ? `签到 +${loginRewardAmount(meta)}` : "已签到");
   small(l.shopBtn, "商店");
   small(l.codexBtn, "图鉴");
+  small(l.goalsBtn, "目标 / 宝箱");
   const og = offlineGold(meta);
   if (og > 0) {
     ctx.fillStyle = "#2d6a4f";
@@ -349,13 +432,13 @@ function drawMap(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     ctx.fillText(`领取离线金 +${og}`, l.offlineBtn.x + l.offlineBtn.w / 2, l.offlineBtn.y + l.offlineBtn.h / 2);
   }
 
-  if (s.phase === "clear" && !s.doubled) {
-    ctx.fillStyle = s.watchingAd ? "#3d4a3d" : "#457b9d";
-    rrect(ctx, l.doubleBtn.x, l.doubleBtn.y + 80, l.doubleBtn.w, l.doubleBtn.h, 12);
+  if (s.phase === "clear" && !s.ad.doubleUsed) {
+    ctx.fillStyle = s.ad.busy ? "#3d4a3d" : "#457b9d";
+    rrect(ctx, l.clearDoubleBtn.x, l.clearDoubleBtn.y, l.clearDoubleBtn.w, l.clearDoubleBtn.h, 12);
     ctx.fill();
     ctx.fillStyle = "#d8f3dc";
     ctx.font = "bold 16px sans-serif";
-    ctx.fillText(s.watchingAd ? "看广告中…" : "看广告双倍结算", l.doubleBtn.x + l.doubleBtn.w / 2, l.doubleBtn.y + 80 + l.doubleBtn.h / 2);
+    ctx.fillText(s.ad.busy ? "看广告中…" : "看广告双倍结算", l.clearDoubleBtn.x + l.clearDoubleBtn.w / 2, l.clearDoubleBtn.y + l.clearDoubleBtn.h / 2);
   }
 }
 
@@ -516,9 +599,10 @@ function drawShop(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
     const stock = item.id === "reroll" ? `库存 ${meta.tickets}` : item.id === "bag" ? `已备 ${meta.nextBag}` : `已备 ${meta.nextPotion}`;
     ctx.fillText(stock, row.x + 14, row.y + 58);
     ctx.textAlign = "right";
-    ctx.fillStyle = meta.gold >= item.cost ? "#ffe66d" : "#e63946";
+    const cost = shopCost(item.id);
+    ctx.fillStyle = meta.gold >= cost ? "#ffe66d" : "#e63946";
     ctx.font = "bold 15px sans-serif";
-    ctx.fillText(`${item.cost}金`, row.x + row.w - 14, row.y + 36);
+    ctx.fillText(`${cost}金`, row.x + row.w - 14, row.y + 36);
   }
 }
 
@@ -547,10 +631,12 @@ function drawCodex(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
   ctx.font = "13px sans-serif";
   ctx.fillText("武器", 28, 150);
   guns.forEach((k, i) => {
+    const unlock = WEAPON_UNLOCKS.find((u) => u.kind === k);
+    const unlocked = meta.unlockedGuns.includes(k);
     const seen = meta.seenGuns.includes(k);
-    ctx.fillStyle = seen ? "#e8edf2" : "#5c6570";
+    ctx.fillStyle = unlocked && seen ? "#e8edf2" : "#5c6570";
     ctx.font = "12px sans-serif";
-    ctx.fillText(seen ? `${DEFS[k].name} · ${DEFS[k].role}` : "???", 28, 174 + i * 22);
+    ctx.fillText(!unlocked ? `${DEFS[k].name} · ${unlock?.label ?? "未解锁"}` : seen ? `${DEFS[k].name} · ${DEFS[k].role}` : `${DEFS[k].name} · 尚未使用`, 28, 174 + i * 22);
   });
   ctx.fillStyle = "#8b95a5";
   ctx.font = "13px sans-serif";
@@ -561,6 +647,72 @@ function drawCodex(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
     ctx.font = "12px sans-serif";
     ctx.fillText(seen ? ZOMBIE_STYLE[k].name : "???", 28, 384 + i * 22);
   });
+}
+
+function drawGoals(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
+  ctx.fillStyle = "#10140f";
+  ctx.fillRect(0, 0, VW, VH);
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("目标与宝箱", VW / 2, 20);
+  ctx.fillStyle = "#3b2f20";
+  rrect(ctx, l.backBtn.x, l.backBtn.y, l.backBtn.w, l.backBtn.h, 8);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e7";
+  ctx.font = "13px sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.fillText("返回", l.backBtn.x + l.backBtn.w / 2, l.backBtn.y + l.backBtn.h / 2);
+
+  ctx.fillStyle = "#8b95a5";
+  ctx.font = "12px sans-serif";
+  ctx.textBaseline = "top";
+  ctx.fillText(`武器 ${meta.unlockedGuns.length}/${WEAPON_UNLOCKS.length} · 最高第 ${meta.bestStage} 关`, VW / 2, 66);
+  const nextGun = WEAPON_UNLOCKS.find((u) => !meta.unlockedGuns.includes(u.kind));
+  if (nextGun) ctx.fillText(`下一武器：${DEFS[nextGun.kind as EquipKind].name}（${nextGun.label}）`, VW / 2, 86);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#8b95a5";
+  ctx.fillText("里程碑宝箱", 20, 110);
+  for (const row of l.milestoneRows) {
+    const reward = milestoneReward(row.stage);
+    const claimed = meta.claimedMilestones.includes(row.stage);
+    const available = milestoneAvailable(meta, row.stage);
+    ctx.fillStyle = available ? "#2d6a4f" : "#1c241c";
+    rrect(ctx, row.x, row.y, row.w, row.h, 10);
+    ctx.fill();
+    ctx.fillStyle = "#e8edf2";
+    ctx.font = "bold 13px sans-serif";
+    ctx.textBaseline = "top";
+    ctx.fillText(`第 ${row.stage} 关`, row.x + 12, row.y + 8);
+    ctx.fillStyle = "#b7c4b0";
+    ctx.font = "11px sans-serif";
+    ctx.fillText(`+${reward.gold}金 · 券${reward.tickets}${reward.bag ? " · 格子+2" : ""}`, row.x + 12, row.y + 28);
+    ctx.textAlign = "right";
+    ctx.fillStyle = claimed ? "#6c757d" : available ? "#ffe66d" : "#8b95a5";
+    ctx.fillText(claimed ? "已领" : available ? "领取" : "未达到", row.x + row.w - 12, row.y + 20);
+    ctx.textAlign = "left";
+  }
+
+  ctx.fillStyle = "#8b95a5";
+  ctx.fillText("成就", 20, 412);
+  for (const row of l.achievementRows) {
+    const def = ACHIEVEMENTS.find((a) => a.id === row.id);
+    if (!def) continue;
+    const state = meta.achievements[def.id];
+    ctx.fillStyle = state.progress >= def.need && !state.claimed ? "#243044" : "#1c241c";
+    rrect(ctx, row.x, row.y, row.w, row.h, 9);
+    ctx.fill();
+    ctx.fillStyle = "#e8edf2";
+    ctx.font = "12px sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.fillText(def.name, row.x + 10, row.y + row.h / 2);
+    ctx.textAlign = "right";
+    ctx.fillStyle = state.claimed ? "#6c757d" : state.progress >= def.need ? "#ffe66d" : "#b7c4b0";
+    ctx.fillText(state.claimed ? "已领" : `${state.progress}/${def.need} +${def.reward}金`, row.x + row.w - 10, row.y + row.h / 2);
+    ctx.textAlign = "left";
+  }
 }
 
 function drawSettings(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
@@ -586,6 +738,20 @@ function drawSettings(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
   ctx.fillStyle = "#e8edf2";
   ctx.font = "bold 16px sans-serif";
   ctx.fillText(meta.showDmg ? "伤害数字：开" : "伤害数字：关", l.dmgToggle.x + l.dmgToggle.w / 2, l.dmgToggle.y + l.dmgToggle.h / 2);
+
+  ctx.fillStyle = "#1c241c";
+  rrect(ctx, l.tutorialResetBtn.x, l.tutorialResetBtn.y, l.tutorialResetBtn.w, l.tutorialResetBtn.h, 12);
+  ctx.fill();
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 16px sans-serif";
+  ctx.fillText("重看教学", l.tutorialResetBtn.x + l.tutorialResetBtn.w / 2, l.tutorialResetBtn.y + l.tutorialResetBtn.h / 2);
+
+  ctx.fillStyle = "#1c241c";
+  rrect(ctx, l.analyticsClearBtn.x, l.analyticsClearBtn.y, l.analyticsClearBtn.w, l.analyticsClearBtn.h, 12);
+  ctx.fill();
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 16px sans-serif";
+  ctx.fillText(`本地事件 ${getTrackedEvents().length} 条（点击清空）`, l.analyticsClearBtn.x + l.analyticsClearBtn.w / 2, l.analyticsClearBtn.y + l.analyticsClearBtn.h / 2);
 }
 
 function drawDead(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
@@ -598,24 +764,26 @@ function drawDead(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   ctx.fillStyle = "#cfd6df";
   ctx.font = "14px sans-serif";
   ctx.fillText(`第 ${s.stage} 关  ${s.wave}/${s.maxWave} 波`, VW / 2, 268);
-  ctx.fillText(`击杀 ${s.kills}  ·  本局金币 ${s.runGold + (s.settled ? 0 : 20 + s.stage * 12)}`, VW / 2, 294);
+  ctx.fillText(`击杀 ${s.kills}  ·  本局金币 ${s.settled ? s.runGold : settlementValue(s)}`, VW / 2, 294);
+  const tags = currentBuildTags(s);
+  if (tags.length) ctx.fillText(`流派：${tags.join(" · ")}`, VW / 2, 320);
 
-  if (!s.revived) {
-    ctx.fillStyle = s.watchingAd ? "#3d4a3d" : "#2d6a4f";
+  if (!s.ad.reviveUsed && !s.settled && !s.runEnded) {
+    ctx.fillStyle = s.ad.busy ? "#3d4a3d" : "#2d6a4f";
     rrect(ctx, l.reviveBtn.x, l.reviveBtn.y, l.reviveBtn.w, l.reviveBtn.h, 12);
     ctx.fill();
     ctx.fillStyle = "#d8f3dc";
     ctx.font = "bold 16px sans-serif";
-    ctx.fillText(s.watchingAd ? "看广告中…" : "看广告复活", l.reviveBtn.x + l.reviveBtn.w / 2, l.reviveBtn.y + l.reviveBtn.h / 2);
+    ctx.fillText(s.ad.busy ? "看广告中…" : "看广告复活", l.reviveBtn.x + l.reviveBtn.w / 2, l.reviveBtn.y + l.reviveBtn.h / 2);
   }
 
-  if (!s.doubled) {
-    ctx.fillStyle = s.watchingAd ? "#3d4a3d" : "#457b9d";
+  if (!s.ad.doubleUsed) {
+    ctx.fillStyle = s.ad.busy ? "#3d4a3d" : "#457b9d";
     rrect(ctx, l.doubleBtn.x, l.doubleBtn.y, l.doubleBtn.w, l.doubleBtn.h, 12);
     ctx.fill();
     ctx.fillStyle = "#d8f3dc";
     ctx.font = "bold 16px sans-serif";
-    ctx.fillText(s.watchingAd ? "看广告中…" : "看广告双倍结算", l.doubleBtn.x + l.doubleBtn.w / 2, l.doubleBtn.y + l.doubleBtn.h / 2);
+    ctx.fillText(s.ad.busy ? "看广告中…" : "看广告双倍结算", l.doubleBtn.x + l.doubleBtn.w / 2, l.doubleBtn.y + l.doubleBtn.h / 2);
   }
 
   ctx.fillStyle = "#3b2f20";
@@ -718,6 +886,11 @@ function drawArena(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     ctx.font = "12px sans-serif";
     ctx.textAlign = "left";
     ctx.fillText(`场上 ${s.zombies.length}  ·  击杀 ${s.kills}  ·  +${s.runGold}金`, a.x + 12, a.y + 48);
+    const tags = currentBuildTags(s);
+    if (tags.length) {
+      ctx.fillStyle = "#90e0ef";
+      ctx.fillText(tags.join("/"), a.x + 210, a.y + 48);
+    }
     ctx.fillStyle = "#2a3038";
     ctx.fillRect(a.x + 12, a.y + 58, 160, 6);
     ctx.fillStyle = "#ffe66d";
@@ -725,6 +898,15 @@ function drawArena(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     if (aff === "drain") {
       ctx.fillStyle = "#e63946";
       ctx.fillText("持续掉血", a.x + 12, a.y + 74);
+    }
+    if (s.stage >= getConfig().ads.allowSkipWaveFromStage && !s.ad.skipUsed) {
+      ctx.fillStyle = s.ad.busy ? "#3d4a3d" : "#457b9d";
+      rrect(ctx, l.skipWaveBtn.x, l.skipWaveBtn.y, l.skipWaveBtn.w, l.skipWaveBtn.h, 9);
+      ctx.fill();
+      ctx.fillStyle = "#d8f3dc";
+      ctx.font = "12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(s.ad.busy ? "广告中…" : "跳过本波", l.skipWaveBtn.x + l.skipWaveBtn.w / 2, l.skipWaveBtn.y + l.skipWaveBtn.h / 2);
     }
   }
   if (s.bossIntro > 0) {
@@ -790,6 +972,24 @@ function drawBagModal(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   for (const it of s.items) {
     if (s.drag && it.id === s.drag.itemId) continue;
     drawItemBody(ctx, it, gx, gy, cell, it.id === s.selectedId);
+  }
+
+  const detail = selectedItemDetail(s);
+  if (detail && !s.drag) {
+    const panelY = 510;
+    ctx.fillStyle = "rgba(59,47,32,0.92)";
+    rrect(ctx, 24, panelY, 342, 92, 10);
+    ctx.fill();
+    ctx.fillStyle = "#fff8e7";
+    ctx.font = "bold 13px sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(detail.name, 36, panelY + 10);
+    ctx.font = "11px sans-serif";
+    ctx.fillStyle = "#e8dcc4";
+    ctx.fillText(`DPS ${detail.dps} · 射程 ${detail.range} · 射速 ${detail.fireRate} · 相邻 +${detail.adjacent}%`, 36, panelY + 32);
+    const recipeText = detail.recipes.length ? detail.recipes.map((r) => `${r.name}:${r.desc}`).join("；") : "未激活配方";
+    wrapText(ctx, recipeText, 36, panelY + 54, 318);
   }
 
   const paintGhost = (kind: Item["kind"], rot: boolean, level: number, exceptId: number | undefined, px: number, py: number) => {
@@ -887,13 +1087,13 @@ function drawBagModal(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     ctx.fillText("开战", l.fight.x + l.fight.w / 2, l.fight.y + l.fight.h / 2);
   }
 
-  if (s.phase === "pick" && (!s.rerolled || meta.tickets > 0)) {
-    ctx.fillStyle = s.watchingAd ? "#9a8b6e" : "#457b9d";
+  if (s.phase === "pick" && (s.ad.rerollWave !== s.wave || meta.tickets > 0)) {
+    ctx.fillStyle = s.ad.busy ? "#9a8b6e" : "#457b9d";
     rrect(ctx, l.rerollBtn.x, l.rerollBtn.y, l.rerollBtn.w, l.rerollBtn.h, 10);
     ctx.fill();
     ctx.fillStyle = "#fff";
     ctx.font = "13px sans-serif";
-    const label = s.watchingAd ? "广告中…" : meta.tickets > 0 ? `用券(${meta.tickets})` : "换一批";
+    const label = s.ad.busy ? "广告中…" : meta.tickets > 0 ? `用券(${meta.tickets})` : "换一批";
     ctx.fillText(label, l.rerollBtn.x + l.rerollBtn.w / 2, l.rerollBtn.y + l.rerollBtn.h / 2);
   }
 }

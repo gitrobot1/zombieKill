@@ -11,6 +11,7 @@ import {
   itemAt,
   meta,
   openCodex,
+  openGoals,
   openQuests,
   openSettings,
   openShop,
@@ -20,15 +21,20 @@ import {
   rotatePreview,
   scrapSelected,
   selectOffer,
+  selectBagItem,
+  skipTutorial,
   startBattle,
   startCurrent,
+  skipWave,
   tryPlace,
   update,
 } from "./game";
-import { buyShop, buyTalent, claimBonus, claimLogin, claimOffline, claimQuest, saveMeta, type ShopId, type TalentId } from "./meta";
+import { clearTrackedEvents, track } from "./analytics";
+import { getConfig } from "./config";
+import { buyShop, buyTalent, claimAchievement, claimBonus, claimLogin, claimMilestone, claimOffline, claimQuest, markHidden, resetTutorial, resumeSession, saveMeta, type AchievementId, type ShopId, type TalentId } from "./meta";
 import { sizeOf } from "./data";
 import { platform } from "./platform/index";
-import { computeLayout, draw, gridOrigin, hitBox, hitCell, hitOffer, screenToView } from "./render";
+import { computeLayout, draw, gridOrigin, hitBox, hitCell, hitOffer, screenToView, tutorialTarget } from "./render";
 import type { TouchPoint } from "./platform/types";
 
 const canvas = platform.getCanvas();
@@ -51,7 +57,15 @@ platform.onResize(resize);
 function onDown(e: TouchPoint) {
   const p = screenToView(layout, e.x, e.y);
   state.pointer = p;
-  if (state.phase === "talents" || state.phase === "quests" || state.phase === "settings" || state.phase === "shop" || state.phase === "codex") {
+  if (state.tutorialStep !== "none") {
+    if (hitBox(layout.tutorialSkipBtn, p.x, p.y)) {
+      skipTutorial(state);
+      return;
+    }
+    const target = tutorialTarget(state, layout);
+    if (target && !hitBox(target, p.x, p.y)) return;
+  }
+  if (state.phase === "talents" || state.phase === "quests" || state.phase === "settings" || state.phase === "shop" || state.phase === "codex" || state.phase === "goals") {
     if (hitBox(layout.backBtn, p.x, p.y)) {
       closeMenu(state);
       return;
@@ -62,6 +76,7 @@ function onDown(e: TouchPoint) {
         const err = buyTalent(meta, row.id as TalentId);
         state.message = err ?? "天赋已升级";
         state.messageT = 1.6;
+        if (!err) track("talent_buy", { talent: row.id, gold: meta.gold });
       }
     }
     if (state.phase === "quests") {
@@ -84,16 +99,41 @@ function onDown(e: TouchPoint) {
         const err = buyShop(meta, row.id as ShopId);
         state.message = err ?? "已购买";
         state.messageT = 1.6;
+        if (!err) track("shop_buy", { item: row.id, gold: meta.gold });
       }
     }
     if (state.phase === "settings" && hitBox(layout.dmgToggle, p.x, p.y)) {
       meta.showDmg = !meta.showDmg;
       saveMeta(meta);
     }
+    if (state.phase === "settings" && hitBox(layout.tutorialResetBtn, p.x, p.y)) {
+      resetTutorial(meta);
+      state.message = "下次从第 1 关重看教学";
+      state.messageT = 1.8;
+    }
+    if (state.phase === "settings" && hitBox(layout.analyticsClearBtn, p.x, p.y)) {
+      clearTrackedEvents();
+      state.message = "本地事件已清空";
+      state.messageT = 1.6;
+    }
+    if (state.phase === "goals") {
+      const milestone = layout.milestoneRows.find((r) => hitBox(r, p.x, p.y));
+      if (milestone) {
+        const err = claimMilestone(meta, milestone.stage);
+        state.message = err ?? "宝箱已领取";
+        state.messageT = 1.6;
+      }
+      const achievement = layout.achievementRows.find((r) => hitBox(r, p.x, p.y));
+      if (achievement) {
+        const err = claimAchievement(meta, achievement.id as AchievementId);
+        state.message = err ?? "成就已领取";
+        state.messageT = 1.6;
+      }
+    }
     return;
   }
   if (state.phase === "map" || state.phase === "clear") {
-    if (state.phase === "clear" && !state.doubled && hitBox({ ...layout.doubleBtn, y: layout.doubleBtn.y + 80 }, p.x, p.y)) {
+    if (state.phase === "clear" && !state.ad.doubleUsed && hitBox(layout.clearDoubleBtn, p.x, p.y)) {
       void doubleSettle(state);
       return;
     }
@@ -117,6 +157,10 @@ function onDown(e: TouchPoint) {
       openCodex(state);
       return;
     }
+    if (hitBox(layout.goalsBtn, p.x, p.y)) {
+      openGoals(state);
+      return;
+    }
     if (hitBox(layout.offlineBtn, p.x, p.y)) {
       const err = claimOffline(meta);
       state.message = err ?? "离线金已领";
@@ -136,11 +180,11 @@ function onDown(e: TouchPoint) {
     return;
   }
   if (state.phase === "dead") {
-    if (!state.revived && hitBox(layout.reviveBtn, p.x, p.y)) {
+    if (!state.ad.reviveUsed && !state.settled && !state.runEnded && hitBox(layout.reviveBtn, p.x, p.y)) {
       void revive(state);
       return;
     }
-    if (!state.doubled && hitBox(layout.doubleBtn, p.x, p.y)) {
+    if (!state.ad.doubleUsed && hitBox(layout.doubleBtn, p.x, p.y)) {
       void doubleSettle(state);
       return;
     }
@@ -153,6 +197,10 @@ function onDown(e: TouchPoint) {
   if (e.button === 2) {
     cancelPlace(state);
     state.drag = null;
+    return;
+  }
+  if (state.phase === "battle" && state.stage >= getConfig().ads.allowSkipWaveFromStage && !state.ad.skipUsed && hitBox(layout.skipWaveBtn, p.x, p.y)) {
+    void skipWave(state);
     return;
   }
   if ((state.phase === "prepare" || state.phase === "pick") && state.selectedId != null && hitBox(layout.faceBtn, p.x, p.y)) {
@@ -171,7 +219,7 @@ function onDown(e: TouchPoint) {
     scrapSelected(state);
     return;
   }
-  if (state.phase === "pick" && (!state.rerolled || meta.tickets > 0) && hitBox(layout.rerollBtn, p.x, p.y)) {
+  if (state.phase === "pick" && (state.ad.rerollWave !== state.wave || meta.tickets > 0) && hitBox(layout.rerollBtn, p.x, p.y)) {
     void rerollOffers(state);
     return;
   }
@@ -196,7 +244,7 @@ function onDown(e: TouchPoint) {
       beginDrag(state, it.id, p.x, p.y, g.gx, g.gy, g.cell);
       return;
     }
-    state.selectedId = it ? it.id : null;
+    selectBagItem(state, it ? it.id : null);
   }
 }
 
@@ -232,6 +280,8 @@ platform.onKeyDown((key) => {
   if (key === "Escape") cancelPlace(state);
   if (key === "Backspace" || key === "Delete") scrapSelected(state);
 });
+platform.onHide(() => markHidden(meta));
+platform.onShow(() => resumeSession(meta));
 
 let last = performance.now();
 function loop(now: number) {

@@ -1,3 +1,5 @@
+import { getConfig } from "../config";
+
 const KEY = "zombieKill.save.v1";
 const mem = new Map<string, string>();
 
@@ -43,7 +45,7 @@ export function miniStore(host: { getStorageSync?: (k: string) => string; setSto
   };
 }
 
-export function stubRewarded(ms = 900) {
+export function stubRewarded(ms = getConfig().ads.fakeDelayMs) {
   return new Promise<boolean>((r) => setTimeout(() => r(true), ms));
 }
 

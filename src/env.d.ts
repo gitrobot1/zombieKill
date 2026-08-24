@@ -28,6 +28,8 @@ interface MiniHost {
   createCanvas(): MiniCanvas;
   getSystemInfoSync(): MiniSys;
   onWindowResize?(cb: (res: { windowWidth: number; windowHeight: number }) => void): void;
+  onShow?(cb: () => void): void;
+  onHide?(cb: () => void): void;
   onTouchStart(cb: (e: { touches: { clientX: number; clientY: number }[] }) => void): void;
   onTouchMove(cb: (e: { touches: { clientX: number; clientY: number }[] }) => void): void;
   onTouchEnd(cb: (e: { changedTouches?: { clientX: number; clientY: number }[] }) => void): void;

@@ -42,6 +42,12 @@ export function createMiniPlatform(id: PlatformId, host: MiniHost): Platform {
     onKeyDown() {
       /* no keyboard */
     },
+    onShow(cb) {
+      host.onShow?.(cb);
+    },
+    onHide(cb) {
+      host.onHide?.(cb);
+    },
     loadRaw: store.get,
     saveRaw: store.set,
     clearRaw: store.clear,

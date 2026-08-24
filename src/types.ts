@@ -1,4 +1,4 @@
-export type Phase = "map" | "talents" | "quests" | "settings" | "shop" | "codex" | "pick" | "place" | "prepare" | "battle" | "dead" | "clear";
+export type Phase = "map" | "talents" | "quests" | "settings" | "shop" | "codex" | "goals" | "pick" | "place" | "prepare" | "battle" | "dead" | "clear";
 
 export type ZombieKind =
   | "walker"
@@ -17,6 +17,27 @@ export type EquipKind = "pistol" | "smg" | "shotgun" | "rifle" | "laser" | "heal
 export type BuffStat = "dmg" | "rate" | "range" | "crit" | "pierce" | "knock" | "shield" | "focusBoss";
 
 export type StageAffix = "none" | "healHalf" | "swarm" | "night" | "armor" | "drain" | "fog" | "regen" | "frail";
+
+export type TutorialStep =
+  | "none"
+  | "pickPistol"
+  | "placePistol"
+  | "startBattle"
+  | "pickMergePistol"
+  | "placeMergePistol"
+  | "pickExpand"
+  | "selectFacingGun"
+  | "changeFacing";
+
+export type AdAction = "reroll" | "revive" | "double" | "skip";
+
+export interface AdPolicy {
+  busy: AdAction | null;
+  rerollWave: number;
+  reviveUsed: boolean;
+  doubleUsed: boolean;
+  skipUsed: boolean;
+}
 
 export type Offer =
   | { type: "equip"; kind: EquipKind }
@@ -89,6 +110,7 @@ export interface Bullet {
   burn?: number;
   freeze?: number;
   knock?: number;
+  hitIds?: number[];
 }
 
 export interface Particle {
@@ -153,10 +175,9 @@ export interface GameState {
   kills: number;
   runGold: number;
   settled: boolean;
-  revived: boolean;
-  watchingAd: boolean;
-  rerolled: boolean;
-  doubled: boolean;
+  runEnded: boolean;
+  clearProcessed: boolean;
+  ad: AdPolicy;
   floats: FloatText[];
   xp: number;
   xpNeed: number;
@@ -164,4 +185,8 @@ export interface GameState {
   resumeAfterPick: boolean;
   bossIntro: number;
   potionHp: number;
+  menuReturnPhase: "map" | "clear";
+  tutorialStep: TutorialStep;
+  offerHistory: string[];
+  noMergeRounds: number;
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { clearRaw } from "../src/platform";
+import { clearRaw, saveRaw } from "../src/platform";
 import {
   addGold,
   buyTalent,
@@ -103,5 +103,31 @@ describe("progress", () => {
     expect(m.unlockedStage).toBe(4);
     markBest(m, 3);
     expect(m.bestStage).toBe(4);
+  });
+
+  it("sanitizes damaged saves", () => {
+    saveRaw(JSON.stringify({
+      gold: -10,
+      unlockedStage: 99999,
+      bestStage: "bad",
+      streak: 99,
+      talents: { hp: 999, dmg: -2 },
+      quests: [{ id: "bad", progress: 999 }],
+      seenMobs: ["walker", "bad", 1],
+      seenGuns: ["pistol", "bad"],
+      leftAt: "bad",
+    }));
+    const m = loadMeta();
+    expect(m.version).toBe(1);
+    expect(m.gold).toBe(0);
+    expect(m.unlockedStage).toBe(1000);
+    expect(m.bestStage).toBe(1000);
+    expect(m.streak).toBe(7);
+    expect(m.talents.hp).toBe(8);
+    expect(m.talents.dmg).toBe(0);
+    expect(m.quests.map((q) => q.id)).toEqual(["clear", "kills", "merges"]);
+    expect(m.seenMobs).toEqual(["walker"]);
+    expect(m.seenGuns).toEqual(["pistol"]);
+    expect(m.leftAt).toBe(0);
   });
 });

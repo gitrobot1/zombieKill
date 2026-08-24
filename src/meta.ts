@@ -1,9 +1,11 @@
 import { talentCost } from "./economy";
+import { DEFAULT_CONFIG, getConfig } from "./config";
 import { loadRaw, saveRaw } from "./platform";
 
 export type TalentId = "bag" | "hp" | "dmg" | "rate" | "heal" | "merge";
 export type QuestId = "clear" | "kills" | "merges";
 export type ShopId = "reroll" | "bag" | "potion";
+export type AchievementId = "firstClear" | "merge3" | "kill100" | "guns5" | "boss5" | "stage100";
 
 export interface Quest {
   id: QuestId;
@@ -15,6 +17,7 @@ export interface Quest {
 }
 
 export interface Meta {
+  version: 1;
   gold: number;
   unlockedStage: number;
   bestStage: number;
@@ -31,18 +34,47 @@ export interface Meta {
   nextPotion: number;
   seenMobs: string[];
   seenGuns: string[];
-  lastSeenAt: number;
-  offlineClaimedAt: number;
+  leftAt: number;
+  pendingOfflineGold: number;
+  tutorialDone: boolean;
+  unlockedGuns: string[];
+  claimedMilestones: number[];
+  achievements: Record<AchievementId, { progress: number; claimed: boolean }>;
+  totalKills: number;
+  bossKills: number;
+  highestMerge: number;
 }
 
-export const SHOP: { id: ShopId; name: string; cost: number; desc: string }[] = [
-  { id: "reroll", name: "刷新券", cost: 80, desc: "选装换一批，不看广告" },
-  { id: "bag", name: "临时格子", cost: 120, desc: "下一局背包 +2" },
-  { id: "potion", name: "生命药水", cost: 70, desc: "下一局开战 +30HP" },
+export const SHOP: { id: ShopId; name: string; desc: string }[] = [
+  { id: "reroll", name: "刷新券", desc: "选装换一批，不看广告" },
+  { id: "bag", name: "临时格子", desc: "下一局背包 +2" },
+  { id: "potion", name: "生命药水", desc: "下一局开战 +30HP" },
 ];
 
-export const OFFLINE_PER_MIN = 2;
-export const OFFLINE_CAP = 240;
+export const WEAPON_UNLOCKS: { kind: string; stage: number; label: string }[] = [
+  { kind: "pistol", stage: 1, label: "初始" },
+  { kind: "smg", stage: 1, label: "初始" },
+  { kind: "heal", stage: 1, label: "初始" },
+  { kind: "shotgun", stage: 5, label: "通关第 5 关" },
+  { kind: "frost", stage: 15, label: "通关第 15 关" },
+  { kind: "rifle", stage: 30, label: "通关第 30 关" },
+  { kind: "bomb", stage: 45, label: "通关第 45 关" },
+  { kind: "laser", stage: 60, label: "通关第 60 关" },
+];
+
+export const MILESTONES = [5, 10, 15, 20, 30, 45, 60, 75, 100];
+
+export const ACHIEVEMENTS: { id: AchievementId; name: string; need: number; reward: number }[] = [
+  { id: "firstClear", name: "首次通关", need: 1, reward: 60 },
+  { id: "merge3", name: "合成 Lv.3", need: 3, reward: 80 },
+  { id: "kill100", name: "累计击杀 100", need: 100, reward: 100 },
+  { id: "guns5", name: "解锁 5 种武器", need: 5, reward: 120 },
+  { id: "boss5", name: "击败 5 个 Boss", need: 5, reward: 150 },
+  { id: "stage100", name: "达到第 100 关", need: 100, reward: 200 },
+];
+
+export const OFFLINE_PER_MIN = DEFAULT_CONFIG.economy.offlinePerMin;
+export const OFFLINE_CAP = DEFAULT_CONFIG.economy.offlineCap;
 export const OFFLINE_MIN_MS = 5 * 60 * 1000;
 
 export const TALENTS: { id: TalentId; name: string; max: number; desc: (lv: number) => string }[] = [
@@ -54,7 +86,11 @@ export const TALENTS: { id: TalentId; name: string; max: number; desc: (lv: numb
   { id: "merge", name: "巧手", max: 5, desc: (lv) => `合成 ${lv * 8}% 再升一级` },
 ];
 
-export const LOGIN_REWARD = [40, 60, 80, 80, 120, 150, 200];
+export const LOGIN_REWARD = DEFAULT_CONFIG.economy.loginRewards;
+
+export function shopCost(id: ShopId) {
+  return getConfig().economy.shop[id];
+}
 
 let nowFn = () => new Date();
 
@@ -79,6 +115,7 @@ function freshQuests(): Quest[] {
 }
 
 const empty = (): Meta => ({
+  version: 1,
   gold: 0,
   unlockedStage: 1,
   bestStage: 1,
@@ -95,9 +132,71 @@ const empty = (): Meta => ({
   nextPotion: 0,
   seenMobs: [],
   seenGuns: [],
-  lastSeenAt: Date.now(),
-  offlineClaimedAt: Date.now(),
+  leftAt: 0,
+  pendingOfflineGold: 0,
+  tutorialDone: false,
+  unlockedGuns: ["pistol", "smg", "heal"],
+  claimedMilestones: [],
+  achievements: {
+    firstClear: { progress: 0, claimed: false },
+    merge3: { progress: 0, claimed: false },
+    kill100: { progress: 0, claimed: false },
+    guns5: { progress: 3, claimed: false },
+    boss5: { progress: 0, claimed: false },
+    stage100: { progress: 1, claimed: false },
+  },
+  totalKills: 0,
+  bossKills: 0,
+  highestMerge: 1,
 });
+
+const TALENT_MAX: Record<TalentId, number> = { bag: 6, hp: 8, dmg: 8, rate: 6, heal: 5, merge: 5 };
+const MOB_IDS = ["walker", "runner", "tank", "bomber", "spitter", "boss", "splitter", "healer", "charger", "shielder"];
+const GUN_IDS = ["pistol", "smg", "shotgun", "rifle", "laser", "heal", "frost", "bomb"];
+const ACHIEVEMENT_IDS: AchievementId[] = ["firstClear", "merge3", "kill100", "guns5", "boss5", "stage100"];
+
+function int(v: unknown, fallback: number, min = 0, max = Number.MAX_SAFE_INTEGER) {
+  const n = typeof v === "number" && Number.isFinite(v) ? Math.floor(v) : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function cleanTalents(v: unknown) {
+  const src = v && typeof v === "object" ? v as Partial<Record<TalentId, unknown>> : {};
+  const out = empty().talents;
+  for (const id of Object.keys(out) as TalentId[]) out[id] = int(src[id], 0, 0, TALENT_MAX[id]);
+  return out;
+}
+
+function cleanQuests(v: unknown) {
+  if (!Array.isArray(v)) return freshQuests();
+  const defaults = freshQuests();
+  return defaults.map((d) => {
+    const src = v.find((q) => q && typeof q === "object" && (q as Quest).id === d.id) as Partial<Quest> | undefined;
+    return {
+      ...d,
+      progress: int(src?.progress, 0, 0, d.need),
+      claimed: src?.claimed === true,
+    };
+  });
+}
+
+function cleanIds(v: unknown, allowed: string[]) {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((x): x is string => typeof x === "string" && allowed.includes(x)))];
+}
+
+function cleanAchievements(v: unknown) {
+  const src = v && typeof v === "object" ? v as Partial<Record<AchievementId, { progress?: unknown; claimed?: unknown }>> : {};
+  const out = empty().achievements;
+  for (const id of ACHIEVEMENT_IDS) {
+    const def = ACHIEVEMENTS.find((x) => x.id === id)!;
+    out[id] = {
+      progress: int(src[id]?.progress, out[id].progress, 0, def.need),
+      claimed: src[id]?.claimed === true,
+    };
+  }
+  return out;
+}
 
 function yday(day: string) {
   const [y, m, d] = day.split("-").map(Number);
@@ -112,26 +211,35 @@ export function loadMeta(): Meta {
   if (!raw) return base;
   try {
     const p = JSON.parse(raw) as Partial<Meta>;
+    const unlockedStage = int(p.unlockedStage, 1, 1, 1000);
     return {
       ...base,
-      gold: Math.max(0, Math.floor(p.gold ?? 0)),
-      unlockedStage: Math.max(1, p.unlockedStage ?? 1),
-      bestStage: Math.max(1, p.bestStage ?? p.unlockedStage ?? 1),
-      talents: { ...base.talents, ...(p.talents ?? {}) },
-      lastLoginDay: p.lastLoginDay ?? "",
-      streak: p.streak ?? 0,
-      loginClaimedDay: p.loginClaimedDay ?? "",
-      questDay: p.questDay ?? "",
-      quests: p.quests?.length === 3 ? p.quests : freshQuests(),
-      bonusClaimedDay: p.bonusClaimedDay ?? "",
+      version: 1,
+      gold: int(p.gold, 0),
+      unlockedStage,
+      bestStage: Math.max(unlockedStage, int(p.bestStage, unlockedStage, 1, 1000)),
+      talents: cleanTalents(p.talents),
+      lastLoginDay: typeof p.lastLoginDay === "string" ? p.lastLoginDay : "",
+      streak: int(p.streak, 0, 0, 7),
+      loginClaimedDay: typeof p.loginClaimedDay === "string" ? p.loginClaimedDay : "",
+      questDay: typeof p.questDay === "string" ? p.questDay : "",
+      quests: cleanQuests(p.quests),
+      bonusClaimedDay: typeof p.bonusClaimedDay === "string" ? p.bonusClaimedDay : "",
       showDmg: p.showDmg !== false,
-      tickets: Math.max(0, p.tickets ?? 0),
-      nextBag: Math.max(0, p.nextBag ?? 0),
-      nextPotion: Math.max(0, p.nextPotion ?? 0),
-      seenMobs: p.seenMobs ?? [],
-      seenGuns: p.seenGuns ?? [],
-      lastSeenAt: p.lastSeenAt ?? Date.now(),
-      offlineClaimedAt: p.offlineClaimedAt ?? p.lastSeenAt ?? Date.now(),
+      tickets: int(p.tickets, 0, 0, 999),
+      nextBag: int(p.nextBag, 0, 0, 99),
+      nextPotion: int(p.nextPotion, 0, 0, 99),
+      seenMobs: cleanIds(p.seenMobs, MOB_IDS),
+      seenGuns: cleanIds(p.seenGuns, GUN_IDS),
+      leftAt: int((p as Partial<Meta> & { lastSeenAt?: number }).leftAt ?? (p as { lastSeenAt?: number }).lastSeenAt, 0),
+      pendingOfflineGold: int(p.pendingOfflineGold, 0, 0, OFFLINE_CAP),
+      tutorialDone: p.tutorialDone === true,
+      unlockedGuns: [...new Set(["pistol", "smg", "heal", ...cleanIds(p.unlockedGuns, GUN_IDS)])],
+      claimedMilestones: Array.isArray(p.claimedMilestones) ? [...new Set(p.claimedMilestones.map((x) => int(x, 0, 0, 1000)).filter((x) => MILESTONES.includes(x)))] : [],
+      achievements: cleanAchievements(p.achievements),
+      totalKills: int(p.totalKills, 0),
+      bossKills: int(p.bossKills, 0),
+      highestMerge: int(p.highestMerge, 1, 1, 99),
     };
   } catch {
     return base;
@@ -140,6 +248,63 @@ export function loadMeta(): Meta {
 
 export function saveMeta(m: Meta) {
   saveRaw(JSON.stringify(m));
+}
+
+export function syncProgressUnlocks(m: Meta) {
+  for (const unlock of WEAPON_UNLOCKS) {
+    if (m.bestStage >= unlock.stage && !m.unlockedGuns.includes(unlock.kind)) m.unlockedGuns.push(unlock.kind);
+  }
+  m.achievements.guns5.progress = Math.min(5, m.unlockedGuns.length);
+  m.achievements.stage100.progress = Math.min(100, m.bestStage);
+  saveMeta(m);
+}
+
+export function isGunUnlocked(m: Meta, kind: string) {
+  return m.unlockedGuns.includes(kind);
+}
+
+export function milestoneAvailable(m: Meta, stage: number) {
+  return MILESTONES.includes(stage) && m.bestStage >= stage && !m.claimedMilestones.includes(stage);
+}
+
+export function milestoneReward(stage: number) {
+  return { gold: 40 + stage * 4, tickets: stage % 10 === 0 ? 2 : 1, bag: stage % 20 === 0 ? 1 : 0 };
+}
+
+export function claimMilestone(m: Meta, stage: number): string | null {
+  if (!MILESTONES.includes(stage)) return "没有这个宝箱";
+  if (m.bestStage < stage) return "还没达到";
+  if (m.claimedMilestones.includes(stage)) return "领过了";
+  const reward = milestoneReward(stage);
+  m.gold += reward.gold;
+  m.tickets += reward.tickets;
+  m.nextBag += reward.bag;
+  m.claimedMilestones.push(stage);
+  syncProgressUnlocks(m);
+  return null;
+}
+
+export function setAchievementProgress(m: Meta, id: AchievementId, progress: number) {
+  const def = ACHIEVEMENTS.find((x) => x.id === id);
+  if (!def) return;
+  m.achievements[id].progress = Math.min(def.need, Math.max(m.achievements[id].progress, Math.floor(progress)));
+  saveMeta(m);
+}
+
+export function bumpAchievement(m: Meta, id: AchievementId, amount = 1) {
+  setAchievementProgress(m, id, m.achievements[id].progress + amount);
+}
+
+export function claimAchievement(m: Meta, id: AchievementId): string | null {
+  const def = ACHIEVEMENTS.find((x) => x.id === id);
+  if (!def) return "没有这个成就";
+  const state = m.achievements[id];
+  if (state.claimed) return "领过了";
+  if (state.progress < def.need) return "还没完成";
+  state.claimed = true;
+  m.gold += def.reward;
+  saveMeta(m);
+  return null;
 }
 
 export function ensureDaily(m: Meta) {
@@ -157,7 +322,7 @@ export function ensureDaily(m: Meta) {
 }
 
 export function loginRewardAmount(m: Meta) {
-  return LOGIN_REWARD[Math.max(0, Math.min(6, m.streak - 1))] ?? 40;
+  return getConfig().economy.loginRewards[Math.max(0, Math.min(6, m.streak - 1))] ?? 40;
 }
 
 export function canClaimLogin(m: Meta) {
@@ -274,8 +439,9 @@ export function extraMergeChance(m: Meta) {
 export function buyShop(m: Meta, id: ShopId): string | null {
   const item = SHOP.find((x) => x.id === id);
   if (!item) return "没有这项";
-  if (m.gold < item.cost) return "金币不够";
-  m.gold -= item.cost;
+  const cost = shopCost(id);
+  if (m.gold < cost) return "金币不够";
+  m.gold -= cost;
   if (id === "reroll") m.tickets += 1;
   if (id === "bag") m.nextBag += 1;
   if (id === "potion") m.nextPotion += 1;
@@ -320,24 +486,43 @@ export function seeGun(m: Meta, kind: string) {
   saveMeta(m);
 }
 
-export function touchSeen(m: Meta) {
-  m.lastSeenAt = nowFn().getTime();
+export function markHidden(m: Meta) {
+  m.leftAt = nowFn().getTime();
+  saveMeta(m);
+}
+
+export function resumeSession(m: Meta) {
+  const t = nowFn().getTime();
+  if (m.leftAt > 0) {
+    const ms = Math.max(0, t - m.leftAt);
+    if (ms >= OFFLINE_MIN_MS) {
+      const cfg = getConfig().economy;
+      m.pendingOfflineGold = Math.min(cfg.offlineCap, m.pendingOfflineGold + Math.floor(ms / 60000) * cfg.offlinePerMin);
+    }
+  }
+  m.leftAt = 0;
   saveMeta(m);
 }
 
 export function offlineGold(m: Meta) {
-  const t = nowFn().getTime();
-  const ms = Math.max(0, t - (m.offlineClaimedAt || m.lastSeenAt || t));
-  if (ms < OFFLINE_MIN_MS) return 0;
-  return Math.min(OFFLINE_CAP, Math.floor(ms / 60000) * OFFLINE_PER_MIN);
+  return m.pendingOfflineGold;
 }
 
 export function claimOffline(m: Meta): string | null {
   const n = offlineGold(m);
   if (n <= 0) return "还没攒够";
   m.gold += n;
-  m.offlineClaimedAt = nowFn().getTime();
-  m.lastSeenAt = m.offlineClaimedAt;
+  m.pendingOfflineGold = 0;
   saveMeta(m);
   return null;
+}
+
+export function finishTutorial(m: Meta) {
+  m.tutorialDone = true;
+  saveMeta(m);
+}
+
+export function resetTutorial(m: Meta) {
+  m.tutorialDone = false;
+  saveMeta(m);
 }

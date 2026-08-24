@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeStage, unlockNote, vsMul, waveZombieCount } from "../src/data";
+import { makeStage, unlockNote, vsMul, waveZombieCount, zombieHp } from "../src/data";
 
 describe("makeStage", () => {
   it("early stages are tutorial", () => {
@@ -39,10 +39,21 @@ describe("makeStage", () => {
     expect(makeStage(9999).id).toBe(1000);
   });
 
-  it("swarm increases count", () => {
-    const swarm = makeStage(8);
-    if (swarm.affix === "swarm") {
-      expect(waveZombieCount(8, 3)).toBeGreaterThan(4 + 6 + swarm.countAdd);
+  it("all affixes are reachable", () => {
+    expect(makeStage(180).affix).toBe("healHalf");
+    expect(makeStage(195).affix).toBe("swarm");
+    expect(waveZombieCount(195, 3)).toBeGreaterThan(4 + 6 + makeStage(195).countAdd);
+  });
+
+  it("high stages remain bounded and finite", () => {
+    for (const id of [1, 15, 30, 60, 100, 300, 500, 1000]) {
+      const st = makeStage(id);
+      expect(Number.isFinite(st.hpMul)).toBe(true);
+      expect(Number.isFinite(st.dmgMul)).toBe(true);
+      expect(st.hpMul).toBeGreaterThan(0);
+      expect(waveZombieCount(id, st.waves)).toBeLessThanOrEqual(80);
+      expect(Number.isFinite(zombieHp(id, st.waves, "walker"))).toBe(true);
+      expect(zombieHp(id, st.waves, "walker")).toBeGreaterThan(0);
     }
   });
 });

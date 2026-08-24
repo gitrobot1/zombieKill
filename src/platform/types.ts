@@ -21,6 +21,8 @@ export interface Platform {
   onTouchMove(cb: (p: TouchPoint) => void): void;
   onTouchEnd(cb: (p: TouchPoint) => void): void;
   onKeyDown(cb: (key: string) => void): void;
+  onShow(cb: () => void): void;
+  onHide(cb: () => void): void;
   loadRaw(): string | null;
   saveRaw(data: string): void;
   clearRaw(): void;

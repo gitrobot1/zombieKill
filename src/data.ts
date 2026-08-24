@@ -1,4 +1,5 @@
 import type { EquipDef, EquipKind, Offer, StageAffix, ZombieKind } from "./types";
+import { getConfig } from "./config";
 
 export const DEFS: Record<EquipKind, EquipDef> = {
   pistol: {
@@ -158,6 +159,8 @@ const UNLOCKS: { at: number; mob?: ZombieKind; affix?: StageAffix; label: string
   { at: 135, mob: "shielder", label: "新怪：护盾" },
   { at: 150, affix: "regen", label: "新词缀：尸潮回血" },
   { at: 165, affix: "frail", label: "新词缀：双方更脆" },
+  { at: 180, affix: "healHalf", label: "新词缀：回血减半" },
+  { at: 195, affix: "swarm", label: "新词缀：尸潮+30%" },
 ];
 
 export function unlockNote(n: number) {
@@ -206,10 +209,10 @@ export function makeStage(n: number): StageDef {
     id,
     name: `第 ${id} 关`,
     waves,
-    hpMul: 1 + (id - 1) * 0.075,
-    dmgMul: 1 + (id - 1) * 0.035,
+    hpMul: 1 + Math.log2(id) * 0.28 + Math.floor(id / 100) * 0.06,
+    dmgMul: 1 + Math.log2(id) * 0.12 + Math.floor(id / 200) * 0.04,
     speedMul: 1 + Math.min(0.85, (id - 1) * 0.007),
-    countAdd: Math.min(18, Math.floor((id - 1) / 3)),
+    countAdd: Math.min(16, Math.floor((id - 1) / 20)),
     roster: rosterFor(id, boss),
     affix,
     tag: unlockNote(id) || (boss ? "Boss" : affixName(affix) || `${waves}波`),
@@ -248,13 +251,13 @@ export function stageOf(id: number) {
 
 export function waveZombieCount(stage: number, wave: number) {
   const st = stageOf(stage);
-  const n = 4 + wave * 2 + st.countAdd + Math.floor(stage * 0.6);
-  return st.affix === "swarm" ? Math.ceil(n * 1.3) : n;
+  const n = 4 + wave * 2 + st.countAdd + Math.min(20, Math.floor(stage / 40));
+  return Math.min(80, st.affix === "swarm" ? Math.ceil(n * 1.3) : n);
 }
 
 export function zombieHp(stage: number, wave: number, kind: ZombieKind) {
   const st = stageOf(stage);
-  const base = (12 + wave * 7 + stage * 4) * st.hpMul;
+  const base = (12 + wave * 7 + stage * 0.12) * st.hpMul;
   if (kind === "runner") return base * 0.7;
   if (kind === "tank") return base * 2.3;
   if (kind === "bomber") return base * 0.85;
@@ -364,47 +367,123 @@ export function offerSub(o: Offer) {
   return "本局永久加成";
 }
 
-function rand<T>(arr: T[]) {
-  return arr[Math.floor(Math.random() * arr.length)];
+export interface OfferRollContext {
+  stage: number;
+  wave: number;
+  first: boolean;
+  hasDamage: boolean;
+  freeCells: number;
+  fitKinds: EquipKind[];
+  mergeKinds: EquipKind[];
+  recentKeys: string[];
+  bossComing: boolean;
+  bossRoster: ZombieKind[];
+  noMergeRounds: number;
+  rng?: () => number;
 }
 
-export function rollOffers(wave: number, first = false): Offer[] {
-  const out: Offer[] = [];
-  const push = (o: Offer) => {
-    if (out.length < 3) out.push(o);
-  };
-  if (first) {
-    const starter: EquipKind[][] = [
-      ["pistol", "smg", "heal"],
-      ["pistol", "shotgun", "smg"],
-      ["pistol", "rifle", "heal"],
-    ];
-    for (const k of rand(starter)) push({ type: "equip", kind: k });
-    return out;
-  }
-  const pool: Offer[] = KINDS.map((kind) => ({ type: "equip" as const, kind }));
-  if (wave >= 2) pool.push({ type: "expand" }, { type: "heal", amount: 22 + wave * 3 });
-  if (wave >= 3) {
-    pool.push(
-      { type: "buff", stat: "dmg", amount: 0.15 },
-      { type: "buff", stat: "rate", amount: 0.12 },
-      { type: "buff", stat: "range", amount: 0.12 },
-      { type: "buff", stat: "crit", amount: 0.15 },
-    );
-  }
-  if (wave >= 4) {
-    pool.push(
-      { type: "buff", stat: "pierce", amount: 1 },
-      { type: "buff", stat: "knock", amount: 18 },
-      { type: "buff", stat: "shield", amount: 28 },
-      { type: "buff", stat: "focusBoss", amount: 1 },
-    );
-  }
-  while (out.length < 3) {
-    const o = rand(pool);
-    if (o.type === "equip" && out.some((x) => x.type === "equip" && x.kind === o.kind) && Math.random() < 0.7) continue;
-    if (o.type !== "equip" && out.some((x) => x.type === o.type && (o.type !== "buff" || (x.type === "buff" && x.stat === o.stat)))) continue;
-    push(o);
-  }
+export function offerKey(o: Offer) {
+  if (o.type === "equip") return `equip:${o.kind}`;
+  if (o.type === "buff") return `buff:${o.stat}`;
+  return o.type;
+}
+
+function utilityPool(wave: number): Offer[] {
+  const out: Offer[] = [
+    { type: "expand" },
+    { type: "heal", amount: 22 + wave * 3 },
+  ];
+  if (wave >= 3) out.push(
+    { type: "buff", stat: "dmg", amount: 0.15 },
+    { type: "buff", stat: "rate", amount: 0.12 },
+    { type: "buff", stat: "range", amount: 0.12 },
+    { type: "buff", stat: "crit", amount: 0.15 },
+  );
+  if (wave >= 4) out.push(
+    { type: "buff", stat: "pierce", amount: 1 },
+    { type: "buff", stat: "knock", amount: 18 },
+    { type: "buff", stat: "shield", amount: 28 },
+    { type: "buff", stat: "focusBoss", amount: 1 },
+  );
   return out;
+}
+
+function weightedPick<T>(entries: { value: T; weight: number }[], rng: () => number) {
+  const total = entries.reduce((n, e) => n + Math.max(0, e.weight), 0);
+  let roll = rng() * total;
+  for (const entry of entries) {
+    roll -= Math.max(0, entry.weight);
+    if (roll <= 0) return entry.value;
+  }
+  return entries[entries.length - 1].value;
+}
+
+function bestBossCounter(roster: ZombieKind[], fit: EquipKind[]) {
+  let best: EquipKind | null = null;
+  let score = 1;
+  for (const gun of fit) {
+    if (DEFS[gun].dps <= 0) continue;
+    const next = Math.max(...roster.map((mob) => vsMul(gun, mob)), 1);
+    if (next > score) {
+      score = next;
+      best = gun;
+    }
+  }
+  return best;
+}
+
+export function rollOffers(ctx: OfferRollContext): Offer[] {
+  const rng = ctx.rng ?? Math.random;
+  const utilities = utilityPool(ctx.wave);
+  const fitDamage = ctx.fitKinds.filter((k) => DEFS[k].dps > 0);
+  const fitEquip = ctx.fitKinds.map((kind) => ({ type: "equip" as const, kind }));
+  const out: Offer[] = [];
+  const add = (offer: Offer | null) => {
+    if (!offer || out.length >= 3) return;
+    if (out.some((x) => offerKey(x) === offerKey(offer))) return;
+    out.push(offer);
+  };
+
+  if (ctx.first && !ctx.hasDamage) {
+    const starter = fitDamage.includes("pistol") ? "pistol" : fitDamage[0] ?? "pistol";
+    add({ type: "equip", kind: starter });
+  }
+  if (!ctx.hasDamage) {
+    const starter = fitDamage.includes("pistol") ? "pistol" : fitDamage[0];
+    if (starter) add({ type: "equip", kind: starter });
+  }
+  if (ctx.mergeKinds.length > 0 && ctx.noMergeRounds >= 1) {
+    add({ type: "equip", kind: ctx.mergeKinds[Math.floor(rng() * ctx.mergeKinds.length)] });
+  }
+  if (ctx.bossComing) {
+    const counter = bestBossCounter(ctx.bossRoster, fitDamage);
+    if (counter) add({ type: "equip", kind: counter });
+    else add({ type: "buff", stat: "focusBoss", amount: 1 });
+  }
+  if (ctx.freeCells <= 2 || fitEquip.length === 0) add({ type: "expand" });
+
+  const pool = [...fitEquip, ...utilities];
+  let guard = 0;
+  while (out.length < 3 && guard++ < 30) {
+    const entries = pool
+      .filter((o) => !out.some((x) => offerKey(x) === offerKey(o)))
+      .map((value) => {
+        let weight = 1;
+        const key = offerKey(value);
+        const cfg = getConfig().offers;
+        if (ctx.recentKeys.includes(key)) weight *= cfg.recentPenalty;
+        if (value.type === "equip" && ctx.mergeKinds.includes(value.kind)) weight *= cfg.mergeWeight;
+        if (ctx.freeCells <= 2 && value.type !== "equip") weight *= cfg.lowSpaceUtilityWeight;
+        if (ctx.freeCells <= 2 && value.type === "equip") weight *= 0.45;
+        return { value, weight };
+      });
+    if (!entries.length) break;
+    add(weightedPick(entries, rng));
+  }
+  for (const fallback of utilities) add(fallback);
+  add({ type: "buff", stat: "dmg", amount: 0.1 });
+  add({ type: "buff", stat: "rate", amount: 0.08 });
+  add({ type: "buff", stat: "shield", amount: 20 });
+  for (const kind of fitDamage) add({ type: "equip", kind });
+  return out.slice(0, 3);
 }
