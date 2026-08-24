@@ -23,11 +23,17 @@ import { clearGold, killGold, scrapGold } from "./economy";
 import {
   addGold,
   bumpQuest,
+  consumeTicket,
   ensureDaily,
   extraMergeChance,
   loadMeta,
   markBest,
   saveMeta,
+  seeGun,
+  seeMob,
+  takeNextBag,
+  takeNextPotion,
+  touchSeen,
   startBagCells,
   startDmgMul,
   startHeal,
@@ -152,8 +158,10 @@ export function createState(): GameState {
     xpPicks: 0,
     resumeAfterPick: false,
     bossIntro: 0,
+    potionHp: 0,
   };
   ensureDaily(meta);
+  touchSeen(meta);
   applyGrid(s);
   return s;
 }
@@ -177,8 +185,16 @@ export function openSettings(s: GameState) {
   if (s.phase === "map" || s.phase === "clear") s.phase = "settings";
 }
 
+export function openShop(s: GameState) {
+  if (s.phase === "map" || s.phase === "clear") s.phase = "shop";
+}
+
+export function openCodex(s: GameState) {
+  if (s.phase === "map" || s.phase === "clear") s.phase = "codex";
+}
+
 export function closeMenu(s: GameState) {
-  if (s.phase === "talents" || s.phase === "quests" || s.phase === "settings") s.phase = "map";
+  if (s.phase === "talents" || s.phase === "quests" || s.phase === "settings" || s.phase === "shop" || s.phase === "codex") s.phase = "map";
 }
 
 export function closeTalents(s: GameState) {
@@ -195,7 +211,7 @@ export function enterStage(s: GameState, stageId: number) {
   s.stage = stageId;
   s.wave = 1;
   s.maxWave = st.waves;
-  s.unlocked = startBagCells(meta);
+  s.unlocked = startBagCells(meta) + takeNextBag(meta);
   applyGrid(s);
   s.items = [];
   s.selectedOffer = null;
@@ -203,6 +219,7 @@ export function enterStage(s: GameState, stageId: number) {
   s.drag = null;
   s.playerMaxHp = startMaxHp(meta);
   s.playerHp = s.playerMaxHp;
+  s.potionHp = takeNextPotion(meta);
   s.buffs = { dmg: startDmgMul(meta), rate: startRateMul(meta), range: 1, crit: 0, pierce: 0, knock: 0, shield: 0, focusBoss: 0 };
   s.shieldHp = 0;
   s.zombies = [];
@@ -334,6 +351,7 @@ export function tryPlace(s: GameState, x: number, y: number) {
     return false;
   }
   s.items.push({ id: nid(), kind, level: 1, x, y, rot: s.previewRot, face: 0 });
+  seeGun(meta, kind);
   say(s, `已装备 ${itemName(kind, 1)}`);
   finishPick(s);
   return true;
@@ -421,6 +439,8 @@ function applyHeals(s: GameState) {
     if (h) heal += h * levelMul(it.level);
   }
   if (half) heal *= 0.5;
+  heal += s.potionHp;
+  s.potionHp = 0;
   if (heal > 0) s.playerHp = Math.min(s.playerMaxHp, s.playerHp + heal);
   s.shieldHp = s.buffs.shield;
 }
@@ -473,6 +493,7 @@ function spawnZombie(s: GameState) {
     plate: kind === "shielder" ? Math.floor(hp * 0.45) : 0,
   };
   s.zombies.push(z);
+  seeMob(meta, kind);
 }
 
 function pickTarget(s: GameState, range: number, gun: EquipKind) {
@@ -623,8 +644,22 @@ function settleRun(s: GameState, bonus = 1) {
   }
 }
 
+export function useTicketReroll(s: GameState) {
+  if (s.phase !== "pick") return;
+  if (!consumeTicket(meta)) {
+    say(s, "没有刷新券");
+    return;
+  }
+  s.offers = rollOffers(s.wave, s.wave === 1 && s.picksLeft >= 3);
+  say(s, "用券换了一批");
+}
+
 export async function rerollOffers(s: GameState) {
   if (s.phase !== "pick" || s.rerolled || s.watchingAd) return;
+  if (meta.tickets > 0) {
+    useTicketReroll(s);
+    return;
+  }
   s.watchingAd = true;
   const ok = await watchRewarded();
   s.watchingAd = false;

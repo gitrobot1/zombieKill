@@ -3,6 +3,7 @@ import { loadRaw, saveRaw } from "./platform";
 
 export type TalentId = "bag" | "hp" | "dmg" | "rate" | "heal" | "merge";
 export type QuestId = "clear" | "kills" | "merges";
+export type ShopId = "reroll" | "bag" | "potion";
 
 export interface Quest {
   id: QuestId;
@@ -25,7 +26,24 @@ export interface Meta {
   quests: Quest[];
   bonusClaimedDay: string;
   showDmg: boolean;
+  tickets: number;
+  nextBag: number;
+  nextPotion: number;
+  seenMobs: string[];
+  seenGuns: string[];
+  lastSeenAt: number;
+  offlineClaimedAt: number;
 }
+
+export const SHOP: { id: ShopId; name: string; cost: number; desc: string }[] = [
+  { id: "reroll", name: "刷新券", cost: 80, desc: "选装换一批，不看广告" },
+  { id: "bag", name: "临时格子", cost: 120, desc: "下一局背包 +2" },
+  { id: "potion", name: "生命药水", cost: 70, desc: "下一局开战 +30HP" },
+];
+
+export const OFFLINE_PER_MIN = 2;
+export const OFFLINE_CAP = 240;
+export const OFFLINE_MIN_MS = 5 * 60 * 1000;
 
 export const TALENTS: { id: TalentId; name: string; max: number; desc: (lv: number) => string }[] = [
   { id: "bag", name: "初始格子", max: 6, desc: (lv) => `开局格子 +${lv * 2}` },
@@ -72,6 +90,13 @@ const empty = (): Meta => ({
   quests: freshQuests(),
   bonusClaimedDay: "",
   showDmg: true,
+  tickets: 0,
+  nextBag: 0,
+  nextPotion: 0,
+  seenMobs: [],
+  seenGuns: [],
+  lastSeenAt: Date.now(),
+  offlineClaimedAt: Date.now(),
 });
 
 function yday(day: string) {
@@ -100,6 +125,13 @@ export function loadMeta(): Meta {
       quests: p.quests?.length === 3 ? p.quests : freshQuests(),
       bonusClaimedDay: p.bonusClaimedDay ?? "",
       showDmg: p.showDmg !== false,
+      tickets: Math.max(0, p.tickets ?? 0),
+      nextBag: Math.max(0, p.nextBag ?? 0),
+      nextPotion: Math.max(0, p.nextPotion ?? 0),
+      seenMobs: p.seenMobs ?? [],
+      seenGuns: p.seenGuns ?? [],
+      lastSeenAt: p.lastSeenAt ?? Date.now(),
+      offlineClaimedAt: p.offlineClaimedAt ?? p.lastSeenAt ?? Date.now(),
     };
   } catch {
     return base;
@@ -237,4 +269,75 @@ export function startHeal(m: Meta) {
 
 export function extraMergeChance(m: Meta) {
   return talentLevel(m, "merge") * 0.08;
+}
+
+export function buyShop(m: Meta, id: ShopId): string | null {
+  const item = SHOP.find((x) => x.id === id);
+  if (!item) return "没有这项";
+  if (m.gold < item.cost) return "金币不够";
+  m.gold -= item.cost;
+  if (id === "reroll") m.tickets += 1;
+  if (id === "bag") m.nextBag += 1;
+  if (id === "potion") m.nextPotion += 1;
+  saveMeta(m);
+  return null;
+}
+
+export function consumeTicket(m: Meta) {
+  if (m.tickets <= 0) return false;
+  m.tickets -= 1;
+  saveMeta(m);
+  return true;
+}
+
+export function takeNextBag(m: Meta) {
+  const n = m.nextBag;
+  if (n > 0) {
+    m.nextBag = 0;
+    saveMeta(m);
+  }
+  return n * 2;
+}
+
+export function takeNextPotion(m: Meta) {
+  const n = m.nextPotion;
+  if (n > 0) {
+    m.nextPotion = 0;
+    saveMeta(m);
+  }
+  return n * 30;
+}
+
+export function seeMob(m: Meta, kind: string) {
+  if (m.seenMobs.includes(kind)) return;
+  m.seenMobs.push(kind);
+  saveMeta(m);
+}
+
+export function seeGun(m: Meta, kind: string) {
+  if (m.seenGuns.includes(kind)) return;
+  m.seenGuns.push(kind);
+  saveMeta(m);
+}
+
+export function touchSeen(m: Meta) {
+  m.lastSeenAt = nowFn().getTime();
+  saveMeta(m);
+}
+
+export function offlineGold(m: Meta) {
+  const t = nowFn().getTime();
+  const ms = Math.max(0, t - (m.offlineClaimedAt || m.lastSeenAt || t));
+  if (ms < OFFLINE_MIN_MS) return 0;
+  return Math.min(OFFLINE_CAP, Math.floor(ms / 60000) * OFFLINE_PER_MIN);
+}
+
+export function claimOffline(m: Meta): string | null {
+  const n = offlineGold(m);
+  if (n <= 0) return "还没攒够";
+  m.gold += n;
+  m.offlineClaimedAt = nowFn().getTime();
+  m.lastSeenAt = m.offlineClaimedAt;
+  saveMeta(m);
+  return null;
 }

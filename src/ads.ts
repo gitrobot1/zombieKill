@@ -1,4 +1,5 @@
-export async function watchRewarded(): Promise<boolean> {
-  await new Promise((r) => setTimeout(r, 900));
-  return true;
+import { platform } from "./platform/index";
+
+export function watchRewarded() {
+  return platform.watchRewarded();
 }

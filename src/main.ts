@@ -10,8 +10,10 @@ import {
   giveUp,
   itemAt,
   meta,
+  openCodex,
   openQuests,
   openSettings,
+  openShop,
   openTalents,
   rerollOffers,
   revive,
@@ -23,30 +25,33 @@ import {
   tryPlace,
   update,
 } from "./game";
-import { buyTalent, claimBonus, claimLogin, claimQuest, saveMeta, type TalentId } from "./meta";
+import { buyShop, buyTalent, claimBonus, claimLogin, claimOffline, claimQuest, saveMeta, type ShopId, type TalentId } from "./meta";
 import { sizeOf } from "./data";
+import { platform } from "./platform/index";
 import { computeLayout, draw, gridOrigin, hitBox, hitCell, hitOffer, screenToView } from "./render";
+import type { TouchPoint } from "./platform/types";
 
-const canvas = document.getElementById("game") as HTMLCanvasElement;
-const ctx = canvas.getContext("2d");
-if (!ctx) throw new Error("no 2d");
+const canvas = platform.getCanvas();
+const rawCtx = canvas.getContext("2d");
+if (!rawCtx) throw new Error("no 2d");
+const ctx = rawCtx;
 
 const state = createState();
-let layout = computeLayout(innerWidth, innerHeight);
+let layout = computeLayout(platform.getSize().width, platform.getSize().height);
 
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = innerWidth * dpr;
-  canvas.height = innerHeight * dpr;
-  layout = computeLayout(innerWidth, innerHeight);
+  const { width, height, dpr } = platform.getSize();
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  layout = computeLayout(width, height);
 }
 resize();
-addEventListener("resize", resize);
+platform.onResize(resize);
 
-function onDown(e: PointerEvent) {
-  const p = screenToView(layout, e.clientX, e.clientY);
+function onDown(e: TouchPoint) {
+  const p = screenToView(layout, e.x, e.y);
   state.pointer = p;
-  if (state.phase === "talents" || state.phase === "quests" || state.phase === "settings") {
+  if (state.phase === "talents" || state.phase === "quests" || state.phase === "settings" || state.phase === "shop" || state.phase === "codex") {
     if (hitBox(layout.backBtn, p.x, p.y)) {
       closeMenu(state);
       return;
@@ -73,6 +78,14 @@ function onDown(e: PointerEvent) {
         state.messageT = 1.6;
       }
     }
+    if (state.phase === "shop") {
+      const row = layout.shopRows.find((r) => hitBox(r, p.x, p.y));
+      if (row) {
+        const err = buyShop(meta, row.id as ShopId);
+        state.message = err ?? "已购买";
+        state.messageT = 1.6;
+      }
+    }
     if (state.phase === "settings" && hitBox(layout.dmgToggle, p.x, p.y)) {
       meta.showDmg = !meta.showDmg;
       saveMeta(meta);
@@ -94,6 +107,20 @@ function onDown(e: PointerEvent) {
     }
     if (hitBox(layout.setBtn, p.x, p.y)) {
       openSettings(state);
+      return;
+    }
+    if (hitBox(layout.shopBtn, p.x, p.y)) {
+      openShop(state);
+      return;
+    }
+    if (hitBox(layout.codexBtn, p.x, p.y)) {
+      openCodex(state);
+      return;
+    }
+    if (hitBox(layout.offlineBtn, p.x, p.y)) {
+      const err = claimOffline(meta);
+      state.message = err ?? "离线金已领";
+      state.messageT = 1.6;
       return;
     }
     if (hitBox(layout.loginBtn, p.x, p.y)) {
@@ -144,7 +171,7 @@ function onDown(e: PointerEvent) {
     scrapSelected(state);
     return;
   }
-  if (state.phase === "pick" && !state.rerolled && hitBox(layout.rerollBtn, p.x, p.y)) {
+  if (state.phase === "pick" && (!state.rerolled || meta.tickets > 0) && hitBox(layout.rerollBtn, p.x, p.y)) {
     void rerollOffers(state);
     return;
   }
@@ -173,8 +200,8 @@ function onDown(e: PointerEvent) {
   }
 }
 
-function onMove(e: PointerEvent) {
-  const p = screenToView(layout, e.clientX, e.clientY);
+function onMove(e: TouchPoint) {
+  const p = screenToView(layout, e.x, e.y);
   state.pointer = p;
   state.hoverCell = hitCell(state, layout, p.x, p.y);
 }
@@ -197,15 +224,13 @@ function onUp() {
   }
 }
 
-canvas.addEventListener("pointerdown", onDown);
-canvas.addEventListener("pointermove", onMove);
-canvas.addEventListener("pointerup", onUp);
-canvas.addEventListener("pointercancel", onUp);
-canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-addEventListener("keydown", (e) => {
-  if (e.key === "r" || e.key === "R") rotatePreview(state);
-  if (e.key === "Escape") cancelPlace(state);
-  if (e.key === "Backspace" || e.key === "Delete") scrapSelected(state);
+platform.onTouchStart(onDown);
+platform.onTouchMove(onMove);
+platform.onTouchEnd(onUp);
+platform.onKeyDown((key) => {
+  if (key === "r" || key === "R") rotatePreview(state);
+  if (key === "Escape") cancelPlace(state);
+  if (key === "Backspace" || key === "Delete") scrapSelected(state);
 });
 
 let last = performance.now();
@@ -213,10 +238,10 @@ function loop(now: number) {
   const dt = Math.min(0.033, (now - last) / 1000);
   last = now;
   update(state, dt);
-  const dpr = Math.min(devicePixelRatio || 1, 2);
-  ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx!.clearRect(0, 0, innerWidth, innerHeight);
-  draw(ctx!, state, layout);
+  const { width, height, dpr } = platform.getSize();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  draw(ctx, state, layout);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

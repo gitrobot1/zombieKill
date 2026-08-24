@@ -2,12 +2,15 @@ import { DEFS, MAX_STAGE, ZOMBIE_STYLE, offerSub, offerTitle, sizeOf, stageOf, u
 import { talentCost } from "./economy";
 import { ARENA, PLAYER, canPlace, findMergeTarget, isUnlocked, meta } from "./game";
 import {
+  SHOP,
   TALENTS,
   allQuestsDone,
   canClaimBonus,
   canClaimLogin,
   loginRewardAmount,
+  offlineGold,
 } from "./meta";
+import type { EquipKind, ZombieKind } from "./types";
 import type { GameState, Item } from "./types";
 
 export interface Layout {
@@ -36,6 +39,10 @@ export interface Layout {
   bonusBtn: { x: number; y: number; w: number; h: number };
   dmgToggle: { x: number; y: number; w: number; h: number };
   faceBtn: { x: number; y: number; w: number; h: number };
+  shopBtn: { x: number; y: number; w: number; h: number };
+  codexBtn: { x: number; y: number; w: number; h: number };
+  offlineBtn: { x: number; y: number; w: number; h: number };
+  shopRows: { id: string; x: number; y: number; w: number; h: number }[];
 }
 
 const VW = 390;
@@ -81,6 +88,14 @@ export function computeLayout(cw: number, ch: number): Layout {
     bonusBtn: { x: 55, y: 450, w: 280, h: 44 },
     dmgToggle: { x: 55, y: 180, w: 280, h: 52 },
     faceBtn: { x: 110, y: 728, w: 86, h: 40 },
+    shopBtn: { x: 55, y: 498, w: 132, h: 40 },
+    codexBtn: { x: 203, y: 498, w: 132, h: 40 },
+    offlineBtn: { x: 55, y: 550, w: 280, h: 40 },
+    shopRows: [
+      { id: "reroll", x: 24, y: 168, w: 342, h: 88 },
+      { id: "bag", x: 24, y: 266, w: 342, h: 88 },
+      { id: "potion", x: 24, y: 364, w: 342, h: 88 },
+    ],
   };
 }
 
@@ -259,10 +274,12 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     drawHint(ctx, s);
     return;
   }
-  if (s.phase === "talents" || s.phase === "quests" || s.phase === "settings") {
+  if (s.phase === "talents" || s.phase === "quests" || s.phase === "settings" || s.phase === "shop" || s.phase === "codex") {
     if (s.phase === "talents") drawTalents(ctx, s, l);
     if (s.phase === "quests") drawQuests(ctx, s, l);
     if (s.phase === "settings") drawSettings(ctx, s, l);
+    if (s.phase === "shop") drawShop(ctx, s, l);
+    if (s.phase === "codex") drawCodex(ctx, s, l);
     drawHint(ctx, s);
     return;
   }
@@ -320,6 +337,17 @@ function drawMap(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
   small(l.questBtn, "每日");
   small(l.setBtn, "设置");
   small(l.loginBtn, canClaimLogin(meta) ? `签到 +${loginRewardAmount(meta)}` : "已签到");
+  small(l.shopBtn, "商店");
+  small(l.codexBtn, "图鉴");
+  const og = offlineGold(meta);
+  if (og > 0) {
+    ctx.fillStyle = "#2d6a4f";
+    rrect(ctx, l.offlineBtn.x, l.offlineBtn.y, l.offlineBtn.w, l.offlineBtn.h, 10);
+    ctx.fill();
+    ctx.fillStyle = "#d8f3dc";
+    ctx.font = "bold 15px sans-serif";
+    ctx.fillText(`领取离线金 +${og}`, l.offlineBtn.x + l.offlineBtn.w / 2, l.offlineBtn.y + l.offlineBtn.h / 2);
+  }
 
   if (s.phase === "clear" && !s.doubled) {
     ctx.fillStyle = s.watchingAd ? "#3d4a3d" : "#457b9d";
@@ -449,6 +477,90 @@ function drawQuests(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(canClaimBonus(meta) ? "全清奖励 +80" : allQuestsDone(meta) ? "全清已领" : "做完 3 条领全清奖", l.bonusBtn.x + l.bonusBtn.w / 2, l.bonusBtn.y + l.bonusBtn.h / 2);
+}
+
+function drawShop(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
+  ctx.fillStyle = "#10140f";
+  ctx.fillRect(0, 0, VW, VH);
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("商店", VW / 2, 28);
+  ctx.fillStyle = "#ffe66d";
+  ctx.font = "14px sans-serif";
+  ctx.fillText(`金币 ${meta.gold}  ·  券 ${meta.tickets}`, VW / 2, 58);
+  ctx.fillStyle = "#3b2f20";
+  rrect(ctx, l.backBtn.x, l.backBtn.y, l.backBtn.w, l.backBtn.h, 8);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e7";
+  ctx.font = "13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("返回", l.backBtn.x + l.backBtn.w / 2, l.backBtn.y + l.backBtn.h / 2);
+
+  for (const row of l.shopRows) {
+    const item = SHOP.find((x) => x.id === row.id);
+    if (!item) continue;
+    ctx.fillStyle = "#1c241c";
+    rrect(ctx, row.x, row.y, row.w, row.h, 12);
+    ctx.fill();
+    ctx.fillStyle = "#e8edf2";
+    ctx.font = "bold 16px sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(item.name, row.x + 14, row.y + 12);
+    ctx.fillStyle = "#b7c4b0";
+    ctx.font = "12px sans-serif";
+    ctx.fillText(item.desc, row.x + 14, row.y + 38);
+    const stock = item.id === "reroll" ? `库存 ${meta.tickets}` : item.id === "bag" ? `已备 ${meta.nextBag}` : `已备 ${meta.nextPotion}`;
+    ctx.fillText(stock, row.x + 14, row.y + 58);
+    ctx.textAlign = "right";
+    ctx.fillStyle = meta.gold >= item.cost ? "#ffe66d" : "#e63946";
+    ctx.font = "bold 15px sans-serif";
+    ctx.fillText(`${item.cost}金`, row.x + row.w - 14, row.y + 36);
+  }
+}
+
+function drawCodex(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
+  ctx.fillStyle = "#10140f";
+  ctx.fillRect(0, 0, VW, VH);
+  ctx.fillStyle = "#e8edf2";
+  ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("图鉴", VW / 2, 28);
+  ctx.fillStyle = "#3b2f20";
+  rrect(ctx, l.backBtn.x, l.backBtn.y, l.backBtn.w, l.backBtn.h, 8);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e7";
+  ctx.font = "13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("返回", l.backBtn.x + l.backBtn.w / 2, l.backBtn.y + l.backBtn.h / 2);
+
+  const guns = Object.keys(DEFS) as EquipKind[];
+  const mobs = Object.keys(ZOMBIE_STYLE) as ZombieKind[];
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#8b95a5";
+  ctx.font = "13px sans-serif";
+  ctx.fillText("武器", 28, 150);
+  guns.forEach((k, i) => {
+    const seen = meta.seenGuns.includes(k);
+    ctx.fillStyle = seen ? "#e8edf2" : "#5c6570";
+    ctx.font = "12px sans-serif";
+    ctx.fillText(seen ? `${DEFS[k].name} · ${DEFS[k].role}` : "???", 28, 174 + i * 22);
+  });
+  ctx.fillStyle = "#8b95a5";
+  ctx.font = "13px sans-serif";
+  ctx.fillText("僵尸", 28, 360);
+  mobs.forEach((k, i) => {
+    const seen = meta.seenMobs.includes(k);
+    ctx.fillStyle = seen ? "#e8edf2" : "#5c6570";
+    ctx.font = "12px sans-serif";
+    ctx.fillText(seen ? ZOMBIE_STYLE[k].name : "???", 28, 384 + i * 22);
+  });
 }
 
 function drawSettings(ctx: CanvasRenderingContext2D, _s: GameState, l: Layout) {
@@ -775,13 +887,14 @@ function drawBagModal(ctx: CanvasRenderingContext2D, s: GameState, l: Layout) {
     ctx.fillText("开战", l.fight.x + l.fight.w / 2, l.fight.y + l.fight.h / 2);
   }
 
-  if (s.phase === "pick" && !s.rerolled) {
+  if (s.phase === "pick" && (!s.rerolled || meta.tickets > 0)) {
     ctx.fillStyle = s.watchingAd ? "#9a8b6e" : "#457b9d";
     rrect(ctx, l.rerollBtn.x, l.rerollBtn.y, l.rerollBtn.w, l.rerollBtn.h, 10);
     ctx.fill();
     ctx.fillStyle = "#fff";
     ctx.font = "13px sans-serif";
-    ctx.fillText(s.watchingAd ? "广告中…" : "换一批", l.rerollBtn.x + l.rerollBtn.w / 2, l.rerollBtn.y + l.rerollBtn.h / 2);
+    const label = s.watchingAd ? "广告中…" : meta.tickets > 0 ? `用券(${meta.tickets})` : "换一批";
+    ctx.fillText(label, l.rerollBtn.x + l.rerollBtn.w / 2, l.rerollBtn.y + l.rerollBtn.h / 2);
   }
 }
 

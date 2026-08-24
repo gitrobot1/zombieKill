@@ -11,6 +11,15 @@ npm run dev
 
 打开 http://localhost:5173/
 
+## 小游戏包
+
+```bash
+npm run build:wx   # 输出 minigame-wx/game.js，用微信开发者工具打开该目录
+npm run build:tt   # 输出 minigame-tt/game.js
+```
+
+激励广告位：`VITE_AD_REWARD_ID=广告位ID npm run build:wx`。未设置则仍是假广告。
+
 ## 流程
 
 1. 选关（第 1 关教学，后面逐步解锁）

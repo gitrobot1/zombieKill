@@ -1,4 +1,4 @@
-export type Phase = "map" | "talents" | "quests" | "settings" | "pick" | "place" | "prepare" | "battle" | "dead" | "clear";
+export type Phase = "map" | "talents" | "quests" | "settings" | "shop" | "codex" | "pick" | "place" | "prepare" | "battle" | "dead" | "clear";
 
 export type ZombieKind =
   | "walker"
@@ -163,4 +163,5 @@ export interface GameState {
   xpPicks: number;
   resumeAfterPick: boolean;
   bossIntro: number;
+  potionHp: number;
 }

@@ -8,6 +8,8 @@
     "test": "vitest run",
     "check": "tsc --noEmit && vitest run",
     "build": "tsc --noEmit && vitest run && vite build",
+    "build:wx": "VITE_PLATFORM=wx vite build --config vite.minigame.config.ts",
+    "build:tt": "VITE_PLATFORM=tt vite build --config vite.minigame.config.ts",
     "preview": "vite preview"
   },
   "devDependencies": {

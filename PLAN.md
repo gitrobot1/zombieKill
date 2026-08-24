@@ -123,7 +123,7 @@
 
 ---
 
-## 第 5 期：大厅经济补全（约 3～4 天）
+## 第 5 期：大厅经济补全（已做）
 
 ### 5.1 小商店
 
@@ -145,12 +145,14 @@
 
 ---
 
-## 第 6 期：平台壳（玩法通了再做）
+## 第 6 期：平台壳（适配层已做，过审材料未做）
 
-- `platform.ts`：storage / share / rewardedAd 三接口
-- 微信、抖音各写适配，网页走现在的 localStorage + 假广告
-- 分享文案：「我打到第 N 关」纯色图 + 字
-- 包体、隐私、适龄、登录：上架清单，不阻塞玩法
+- `src/platform/`：web / wx / tt 共用接口（canvas、触摸、存档、激励广告）
+- 网页：`npm run dev` / `npm run build`
+- 微信：`npm run build:wx` → `minigame-wx/game.js`，用微信开发者工具打开该目录
+- 抖音：`npm run build:tt` → `minigame-tt/game.js`
+- 广告位：设环境变量 `VITE_AD_REWARD_ID`，未设则仍走假广告
+- 未做：分享图、登录、隐私弹窗、appid 过审
 
 ---
 

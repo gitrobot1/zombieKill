@@ -1,0 +1,13 @@
+{
+  "description": "末世背包 微信小游戏",
+  "packOptions": { "ignore": [] },
+  "setting": {
+    "es6": false,
+    "minified": false,
+    "urlCheck": false
+  },
+  "compileType": "game",
+  "appid": "touristappid",
+  "projectname": "zombieKill",
+  "miniprogramRoot": "./"
+}
